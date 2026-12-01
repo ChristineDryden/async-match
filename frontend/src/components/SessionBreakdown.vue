@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { formatMargin, formatRecord, summarizeSessions } from "../lib/matchAnalysis";
-import type { Match } from "../types/match";
+import { formatMargin, formatRecord } from "../lib/matchAnalysis";
+import { LEAGUE_SESSIONS } from "../lib/leagueSessions";
+import type { SessionStats } from "../types/match";
 
 const props = defineProps<{
-  matches: Match[];
+  sessions: SessionStats[];
   player?: string;
   windowLabel: string;
   activeSession?: string;
 }>();
 
-const rows = computed(() => summarizeSessions(props.matches, props.player));
+const rows = computed(() => props.sessions.map((row) => ({
+  ...row, label: LEAGUE_SESSIONS.find(({ key }) => key === row.key)?.label ?? row.key,
+})));
 </script>
 
 <template>

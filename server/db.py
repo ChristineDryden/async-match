@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import lru_cache
 
 import pymysql
-from pymysql.cursors import DictCursor
+from pymysql.cursors import DictCursor, SSDictCursor
 
 from server.config import DB
 
@@ -20,7 +21,10 @@ CREATE TABLE IF NOT EXISTS basketball_matches (
   period_type VARCHAR(32) NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
-  KEY idx_played_at (played_at)
+  KEY idx_played_at (played_at),
+  KEY idx_home_player_time (home_player, played_at),
+  KEY idx_away_player_time (away_player, played_at),
+  KEY idx_pair_time (home_player, away_player, played_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 """
 
@@ -60,6 +64,7 @@ def connect(with_db: bool = True):
     return pymysql.connect(**kwargs)
 
 
+@lru_cache(maxsize=1)
 def init_schema() -> None:
     conn = connect(with_db=False)
     try:
@@ -72,6 +77,19 @@ def init_schema() -> None:
             cur.execute(SCHEMA)
             cur.execute(USERS_SCHEMA)
             cur.execute(SYNC_SCHEMA)
+            cur.execute("SHOW INDEX FROM basketball_matches")
+            existing = {index["Key_name"] for index in cur.fetchall()}
+            for name, columns in (
+                ("idx_home_player_time", "home_player, played_at"),
+                ("idx_away_player_time", "away_player, played_at"),
+                ("idx_pair_time", "home_player, away_player, played_at"),
+            ):
+                if name not in existing:
+                    try:
+                        cur.execute(f"ALTER TABLE basketball_matches ADD INDEX {name} ({columns})")
+                    except pymysql.err.OperationalError as exc:
+                        if exc.args[0] != 1061:  # Another worker created the index.
+                            raise
     finally:
         conn.close()
 
@@ -145,34 +163,27 @@ def latest_played_at() -> datetime | None:
         conn.close()
 
 
+def read_sync_time(conn) -> str | None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT synced_at FROM match_sync_state WHERE id = 1")
+        row = cur.fetchone()
+        return _iso(row["synced_at"]) if row else None
+
+
 def last_synced_at() -> str | None:
-    conn = connect()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT synced_at FROM match_sync_state WHERE id = 1")
-            row = cur.fetchone()
-            return _iso(row["synced_at"]) if row else None
-    finally:
-        conn.close()
+    with connect() as conn:
+        return read_sync_time(conn)
 
 
-def record_match_sync() -> None:
-    conn = connect()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO match_sync_state (id, synced_at) VALUES (1, UTC_TIMESTAMP(3))
-                ON DUPLICATE KEY UPDATE synced_at = GREATEST(synced_at, UTC_TIMESTAMP(3))
-                """
-            )
-    finally:
-        conn.close()
+def read_match_state(conn) -> tuple[str | None, str | None]:
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, synced_at FROM match_sync_state WHERE id IN (1, 2)")
+        times = {row["id"]: _iso(row["synced_at"]) for row in cur.fetchall()}
+    # Row 1 records every successful sync. Row 2 versions the data for cached summaries.
+    return times.get(1), times.get(2)
 
 
-def insert_matches(matches: list[dict], parse_match_time) -> tuple[int, int]:
-    if not matches:
-        return 0, 0
+def save_match_sync(matches: list[dict], parse_match_time) -> tuple[int, int]:
     sql = """
         INSERT IGNORE INTO basketball_matches (
           id, played_at, home_player, away_player, home_team, away_team,
@@ -201,17 +212,40 @@ def insert_matches(matches: list[dict], parse_match_time) -> tuple[int, int]:
                 "period_type": match.get("period_type"),
             }
         )
-    conn = connect()
-    inserted = 0
-    try:
+    with connect() as conn:
+        conn.begin()
         with conn.cursor() as cur:
-            for row in rows:
-                cur.execute(sql, row)
-                inserted += cur.rowcount
-    finally:
-        conn.close()
-    skipped = len(rows) - inserted
-    return inserted, skipped
+            inserted = cur.executemany(sql, rows) if rows else 0
+            states = "(1, UTC_TIMESTAMP(3)), (2, UTC_TIMESTAMP(3))" if inserted else "(1, UTC_TIMESTAMP(3))"
+            cur.execute(
+                f"""
+                INSERT INTO match_sync_state (id, synced_at) VALUES {states}
+                ON DUPLICATE KEY UPDATE synced_at =
+                    GREATEST(TIMESTAMPADD(MICROSECOND, IF(id = 2, 1000, 0), synced_at), UTC_TIMESTAMP(3))
+                """
+            )
+        conn.commit()
+    return inserted, len(rows) - inserted
+
+
+MATCH_COLUMNS = """
+    id, played_at, home_player, away_player, home_team, away_team,
+    home_score, away_score, period_type
+"""
+
+
+def serialize_match(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "date": _iso(row["played_at"]),
+        "home_player": row["home_player"],
+        "away_player": row["away_player"],
+        "home_team": row["home_team"],
+        "away_team": row["away_team"],
+        "home_score": row["home_score"],
+        "away_score": row["away_score"],
+        "period_type": row["period_type"],
+    }
 
 
 def list_matches() -> list[dict]:
@@ -219,31 +253,25 @@ def list_matches() -> list[dict]:
     try:
         with conn.cursor() as cur:
             cur.execute(
-                """
-                SELECT id, played_at, home_player, away_player, home_team, away_team,
-                       home_score, away_score, period_type
+                f"""
+                SELECT {MATCH_COLUMNS}
                 FROM basketball_matches
                 ORDER BY played_at DESC, id DESC
                 """
             )
-            out = []
-            for row in cur.fetchall():
-                out.append(
-                    {
-                        "id": row["id"],
-                        "date": _iso(row["played_at"]),
-                        "home_player": row["home_player"],
-                        "away_player": row["away_player"],
-                        "home_team": row["home_team"],
-                        "away_team": row["away_team"],
-                        "home_score": row["home_score"],
-                        "away_score": row["away_score"],
-                        "period_type": row["period_type"],
-                    }
-                )
-            return out
+            return [serialize_match(row) for row in cur.fetchall()]
     finally:
         conn.close()
+
+
+def stream_matches(conn, filters: list[tuple[str, tuple]]):
+    sql = " UNION ALL ".join(
+        f"SELECT {MATCH_COLUMNS} FROM basketball_matches WHERE {where}" for where, _ in filters
+    )
+    params = tuple(arg for _, args in filters for arg in args)
+    with conn.cursor(SSDictCursor) as cur:
+        cur.execute(f"{sql} ORDER BY played_at, id", params)
+        yield from cur
 
 
 def match_count() -> int:

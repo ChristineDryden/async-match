@@ -10,11 +10,45 @@ export interface Match {
   period_type?: string | null;
 }
 
-export interface MatchesResponse {
+export interface MatchPage {
   matches: Match[];
+  next_cursor: string | null;
+}
+
+export interface ScoreSummary {
   count: number;
+  wins: number;
+  losses: number;
+  points: number;
+  allowed: number;
+  ties: number;
+  closeGames: number;
+  closeWins: number;
+  closeLosses: number;
+  margin: number | null;
+}
+
+export interface SessionStats {
+  key: string;
+  count: number;
+  stats: ScoreSummary | null;
+}
+
+export type AnalysisStanding = Omit<StandingRow, "pctDisplay" | "winRate" | "gbDisplay"> & { gb_display: string };
+
+export interface AnalysisResponse extends MatchPage {
+  count: number;
+  total: number;
+  earliest: string | null;
   latest: string | null;
-  last_synced_at?: string | null;
+  last_synced_at: string | null;
+  players: string[];
+  players_standings: AnalysisStanding[];
+  teams_standings: AnalysisStanding[];
+  rivals: Pick<OpponentRecord, "opponent" | "p" | "w" | "l">[];
+  pair_stats: ScoreSummary | null;
+  combinations: (ScoreSummary & { firstTeam: string; secondTeam: string })[];
+  sessions: SessionStats[];
 }
 
 export interface SyncResponse {

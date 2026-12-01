@@ -8,7 +8,7 @@ import time
 
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
-from server import auth, db
+from server import analysis, auth, db
 from server.chat import iter_chat, run_chat
 from server.config import BOOTSTRAP_PASSWORD, BOOTSTRAP_USERNAME, HOST, PORT
 from server.mcp_http import mcp_response
@@ -92,7 +92,6 @@ def api_matches():
     denied = auth.require_login()
     if denied:
         return denied
-    db.init_schema()
     matches = db.list_matches()
     latest = db.latest_played_at()
     return jsonify(
@@ -103,6 +102,23 @@ def api_matches():
             "last_synced_at": db.last_synced_at(),
         }
     )
+
+
+@app.get("/api/analysis")
+@app.get("/api/matches/page")
+def api_match_analysis():
+    denied = auth.require_login()
+    if denied:
+        return denied
+    page_only = request.path.endswith("/page")
+    try:
+        scope = analysis.parse_scope(request.args)
+        before = analysis.parse_cursor(request.args.get("cursor")) if page_only else None
+    except (ValueError, OverflowError) as exc:
+        return jsonify({"error": "请求参数有误", "detail": str(exc)}), 400
+    with db.connect() as conn:
+        result = analysis.match_page(conn, scope, before) if page_only else analysis.analysis_view(conn, scope)
+    return jsonify(result)
 
 
 def _chat_payload():
@@ -176,16 +192,16 @@ def api_sync():
     denied = auth.require_login()
     if denied:
         return denied
-    db.init_schema()
     watermark = db.latest_played_at()
     try:
         scraped = scrape_since(watermark, max_pages=80)
     except IncompleteSyncError as exc:
         return jsonify({"error": str(exc)}), 502
-    inserted, skipped = db.insert_matches(scraped, parse_match_time)
+    inserted, skipped = db.save_match_sync(scraped, parse_match_time)
+    if inserted:
+        analysis.invalidate_cache()
     latest = db.latest_played_at()
     total = db.match_count()
-    db.record_match_sync()
     return jsonify(
         {
             "watermark": watermark.isoformat().replace("+00:00", "Z") if watermark else None,

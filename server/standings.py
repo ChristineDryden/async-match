@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 from datetime import datetime, timezone
 from typing import Any
 
@@ -82,7 +83,9 @@ def _record_side(
             "l": 0,
             "pf": 0,
             "pa": 0,
-            "results": [],
+            "results": deque(maxlen=5),
+            "streak_kind": "-",
+            "streak_n": 0,
             "teams": {},
             "last_team": team,
         }
@@ -93,7 +96,10 @@ def _record_side(
         row["l"] += 1
     row["pf"] += scored
     row["pa"] += allowed
-    row["results"].append("W" if won else "L")
+    mark = "W" if won else "L"
+    row["results"].append(mark)
+    row["streak_n"] = row["streak_n"] + 1 if row["streak_kind"] == mark else 1
+    row["streak_kind"] = mark
     row["teams"][team] = row["teams"].get(team, 0) + 1
     row["last_team"] = team
 
@@ -131,14 +137,9 @@ def _compact_row(row: dict[str, Any]) -> dict[str, Any]:
 def finish_rows(bucket: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for name, stats in bucket.items():
-        last5 = stats["results"][-5:]
-        streak_kind = stats["results"][-1] if stats["results"] else "-"
-        streak_n = 0
-        for mark in reversed(stats["results"]):
-            if mark == streak_kind:
-                streak_n += 1
-            else:
-                break
+        last5 = stats["results"]
+        streak_kind = stats["streak_kind"]
+        streak_n = stats["streak_n"]
         team = _primary_team(stats)
         rows.append(
             {
@@ -170,49 +171,32 @@ def finish_rows(bucket: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+def record_standing_match(bucket, match: dict, by_team: bool = False, player: str | None = None) -> None:
+    home_win = match["home_score"] > match["away_score"]
+    for side, other, won in (("home", "away", home_win), ("away", "home", not home_win)):
+        name = match[f"{side}_player"]
+        if player is not None and name != player:
+            continue
+        team = match[f"{side}_team"]
+        key, counterpart = (team, name) if by_team else (name, team)
+        _record_side(bucket, key, counterpart, won, int(match[f"{side}_score"]), int(match[f"{other}_score"]))
+
+
 def compute_player_standings(matches: list[dict] | None) -> list[dict[str, Any]]:
     players: dict[str, dict[str, Any]] = {}
     for match in valid_matches(matches):
-        home_win = match["home_score"] > match["away_score"]
-        _record_side(
-            players,
-            match["home_player"],
-            match["home_team"],
-            home_win,
-            int(match["home_score"]),
-            int(match["away_score"]),
-        )
-        _record_side(
-            players,
-            match["away_player"],
-            match["away_team"],
-            not home_win,
-            int(match["away_score"]),
-            int(match["home_score"]),
-        )
+        record_standing_match(players, match)
     return finish_rows(players)
 
 
 def compute_team_standings(matches: list[dict] | None) -> list[dict[str, Any]]:
     teams: dict[str, dict[str, Any]] = {}
     for match in valid_matches(matches):
-        home_win = match["home_score"] > match["away_score"]
-        _record_side(
-            teams,
-            match["home_team"],
-            match["home_player"],
-            home_win,
-            int(match["home_score"]),
-            int(match["away_score"]),
-        )
-        _record_side(
-            teams,
-            match["away_team"],
-            match["away_player"],
-            not home_win,
-            int(match["away_score"]),
-            int(match["home_score"]),
-        )
+        record_standing_match(teams, match, by_team=True)
+    return finish_team_rows(teams)
+
+
+def finish_team_rows(teams: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     out = []
     for row in finish_rows(teams):
         team = row["player"]
@@ -254,15 +238,17 @@ def player_match_log(matches: list[dict] | None, player_name: str) -> list[dict[
 def opponent_records(log: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     bucket: dict[str, dict[str, Any]] = {}
     for game in log or []:
-        name = game["opponent"]
-        row = bucket.get(name)
-        if row is None:
-            row = bucket[name] = {"opponent": name, "p": 0, "w": 0, "l": 0}
-        row["p"] += 1
-        if game["won"]:
-            row["w"] += 1
-        else:
-            row["l"] += 1
+        record_opponent(bucket, game["opponent"], game["won"])
+    return finish_opponents(bucket)
+
+
+def record_opponent(bucket: dict[str, dict], name: str, won: bool) -> None:
+    row = bucket.setdefault(name, {"opponent": name, "p": 0, "w": 0, "l": 0})
+    row["p"] += 1
+    row["w" if won else "l"] += 1
+
+
+def finish_opponents(bucket: dict[str, dict]) -> list[dict]:
     rows = []
     for row in bucket.values():
         pct = row["w"] / row["p"] if row["p"] else 0.0

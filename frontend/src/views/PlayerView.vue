@@ -1,50 +1,42 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, watch } from "vue";
 import { useRoute } from "vue-router";
 import DataFreshness from "../components/DataFreshness.vue";
 import LoadingRows from "../components/LoadingRows.vue";
 import SessionBreakdown from "../components/SessionBreakdown.vue";
 import TimeFilterPanel from "../components/TimeFilterPanel.vue";
-import { fetchMatches } from "../api/matches";
 import { formatTime } from "../lib/format";
-import { comparisonTimeFilter, filterByTime, readTimeFilter, timeFilterLabel, timeQuery } from "../lib/analysisTime";
+import { comparisonTimeFilter, readTimeFilter, timeFilterLabel, timeQuery } from "../lib/analysisTime";
 import { LEAGUE_TIME_ZONE } from "../lib/leagueSessions";
-import {
-  computePlayerStandings,
-  opponentRecords,
-  playerMatchLog,
-} from "../lib/standings";
-import type { Match, OpponentRecord, PlayerGame } from "../types/match";
+import { formatOpponents, formatStanding, playerMatchLog } from "../lib/standings";
+import { useMatchAnalysis } from "../lib/useMatchAnalysis";
 
 const route = useRoute();
 const player = computed(() => String(route.query.name || ""));
-const matches = ref<Match[]>([]);
-const latest = ref<string | null>(null);
-const lastSyncedAt = ref<string | null>(null);
-const loadError = ref("");
-const loaded = ref(false);
 const timeFilter = computed(() => readTimeFilter(route.query));
 const filterQuery = computed(() => timeQuery(timeFilter.value));
 const playerQuery = computed(() => ({ ...filterQuery.value, board: route.query.board === "team" ? "team" : undefined }));
 const timeZone = computed(() => timeFilter.value.kind === "session" ? LEAGUE_TIME_ZONE : undefined);
-const filtered = computed(() => filterByTime(matches.value, timeFilter.value));
+const query = computed<Record<string, string> | null>(() =>
+  player.value ? { ...filterQuery.value, view: "player", player: player.value } : null,
+);
+const { data, games, cursor, loading, loadingMore, loadError, pageError, loadMore } = useMatchAnalysis(query);
+const latest = computed(() => data.value?.latest ?? null);
+const lastSyncedAt = computed(() => data.value?.last_synced_at ?? null);
+const count = computed(() => data.value?.count ?? 0);
 const comparisonFilter = computed(() => comparisonTimeFilter(timeFilter.value));
-const comparisonMatches = computed(() => filterByTime(matches.value, comparisonFilter.value)
-  .filter((match) => match.home_player === player.value || match.away_player === player.value));
+const sessions = computed(() => data.value?.sessions ?? []);
 const activeSession = computed(() => timeFilter.value.kind === "session" ? timeFilter.value.session?.key : undefined);
-
-const log = computed<PlayerGame[]>(() =>
-  player.value ? playerMatchLog(filtered.value, player.value) : [],
-);
-const rivals = computed<OpponentRecord[]>(() => opponentRecords(log.value));
-const self = computed(() =>
-  computePlayerStandings(filtered.value).find((row) => row.player === player.value),
-);
+const log = computed(() => playerMatchLog(games.value, player.value));
+const rivals = computed(() => formatOpponents(data.value?.rivals ?? []));
 const summary = computed(() => {
-  if (self.value) {
-    return `${self.value.display} · ${self.value.p} 场 · ${self.value.wl} · ${self.value.pctDisplay}`;
+  if (!data.value || loading.value || loadError.value) return "";
+  const standing = data.value.players_standings[0];
+  if (standing) {
+    const self = formatStanding(standing);
+    return `${self.display} · ${self.p} 场 · ${self.wl} · ${self.pctDisplay}`;
   }
-  return `${log.value.length} 场对战记录`;
+  return `${count.value} 场对战记录`;
 });
 
 watch(
@@ -55,18 +47,6 @@ watch(
   { immediate: true },
 );
 
-onMounted(async () => {
-  try {
-    const data = await fetchMatches();
-    matches.value = data.matches || [];
-    latest.value = data.latest || matches.value[0]?.date || null;
-    lastSyncedAt.value = data.last_synced_at ?? null;
-  } catch (err) {
-    loadError.value = String(err);
-  } finally {
-    loaded.value = true;
-  }
-});
 </script>
 
 <template>
@@ -78,17 +58,17 @@ onMounted(async () => {
     </div>
 
     <TimeFilterPanel v-if="player" :latest="latest">
-      <DataFreshness v-if="loaded && !loadError" :latest="latest" :last-synced-at="lastSyncedAt" />
+      <DataFreshness v-if="data && !loadError" :latest="latest" :last-synced-at="lastSyncedAt" />
     </TimeFilterPanel>
 
-    <LoadingRows v-if="player && !loaded" />
+    <LoadingRows v-if="loading" />
     <p v-else-if="!player" class="error">缺少选手名称。</p>
     <p v-else-if="loadError" class="error">无法读取比赛数据。</p>
     <template v-else>
-      <p class="meta" role="status">{{ timeFilterLabel(timeFilter) }} · {{ log.length }} 场</p>
+      <p class="meta" role="status">{{ timeFilterLabel(timeFilter) }} · {{ count }} 场</p>
       <SessionBreakdown
-        v-if="comparisonMatches.length"
-        :matches="comparisonMatches"
+        v-if="sessions.some(({ count }) => count > 0)"
+        :sessions="sessions"
         :player="player"
         :window-label="timeFilterLabel(comparisonFilter)"
         :active-session="activeSession"
@@ -113,7 +93,7 @@ onMounted(async () => {
               <tr v-for="(row, i) in rivals" :key="row.opponent">
                 <td class="rank">{{ i + 1 }}</td>
                 <td class="name">
-                <router-link :to="{ name: 'player', query: { ...playerQuery, name: row.opponent } }">
+                  <router-link :to="{ name: 'player', query: { ...playerQuery, name: row.opponent } }">
                     {{ row.opponent }}
                   </router-link>
                 </td>
@@ -155,7 +135,25 @@ onMounted(async () => {
           </div>
           <div class="badge" :class="game.result">{{ game.result }}</div>
         </article>
+        <div v-if="cursor || games.length < count" class="result-actions">
+          <span class="meta">已显示 {{ games.length }} / {{ count }} 场</span>
+          <button v-if="cursor" type="button" class="action" :disabled="loadingMore" @click="loadMore">
+            {{ loadingMore ? "加载中…" : "查看更多赛果" }}
+          </button>
+          <span v-if="pageError" class="error" role="alert">{{ pageError }}</span>
+        </div>
       </section>
     </template>
   </div>
 </template>
+
+<style scoped>
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+</style>

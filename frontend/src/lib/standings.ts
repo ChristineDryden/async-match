@@ -1,4 +1,5 @@
 import type {
+  AnalysisStanding,
   Match,
   OpponentRecord,
   PlayerGame,
@@ -285,9 +286,12 @@ export function opponentRecords(log: PlayerGame[] | null | undefined): OpponentR
     if (game.won) row.w += 1;
     else row.l += 1;
   });
-  return Object.keys(bucket)
-    .map((name) => {
-      const row = bucket[name];
+  return formatOpponents(Object.values(bucket));
+}
+
+export function formatOpponents(rows: Pick<OpponentRecord, "opponent" | "p" | "w" | "l">[]): OpponentRecord[] {
+  return rows
+    .map((row) => {
       const pct = row.p ? row.w / row.p : 0;
       return {
         opponent: row.opponent,
@@ -305,4 +309,13 @@ export function opponentRecords(log: PlayerGame[] | null | undefined): OpponentR
       if (b.w !== a.w) return b.w - a.w;
       return a.opponent.localeCompare(b.opponent);
     });
+}
+
+export function formatStanding(row: AnalysisStanding): StandingRow {
+  return {
+    ...row,
+    pctDisplay: row.pct.toFixed(3),
+    winRate: `${(row.pct * 100).toFixed(1)}%`,
+    gbDisplay: row.gb_display,
+  };
 }

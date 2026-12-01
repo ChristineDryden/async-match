@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import DataFreshness from "../components/DataFreshness.vue";
 import SessionBreakdown from "../components/SessionBreakdown.vue";
 import TimeFilterPanel from "../components/TimeFilterPanel.vue";
@@ -8,30 +8,22 @@ import GameList from "../components/GameList.vue";
 import StandingsTable from "../components/StandingsTable.vue";
 import { useRoute, useRouter } from "vue-router";
 import { createUser, logout } from "../api/auth";
-import { fetchMatches, syncMatches } from "../api/matches";
+import { syncMatches } from "../api/matches";
 import { markLoggedOut } from "../router";
 import { formatDate, formatTime } from "../lib/format";
-import { comparisonTimeFilter, filterByTime, readTimeFilter, timeFilterLabel, timeQuery } from "../lib/analysisTime";
+import { comparisonTimeFilter, readTimeFilter, timeFilterLabel, timeQuery } from "../lib/analysisTime";
 import { LEAGUE_TIME_ZONE } from "../lib/leagueSessions";
-import { formatMargin, formatRecord, scoreSummary, teamCombinations } from "../lib/matchAnalysis";
-import { computePlayerStandings, computeTeamStandings, filterMatchesByPlayers } from "../lib/standings";
-import type { Match } from "../types/match";
+import { formatMargin, formatRecord } from "../lib/matchAnalysis";
+import { formatStanding } from "../lib/standings";
+import { useMatchAnalysis } from "../lib/useMatchAnalysis";
 
 type Mode = "team" | "player";
-const GAME_PAGE_SIZE = 24;
 
 const route = useRoute();
 const router = useRouter();
-const matches = ref<Match[]>([]);
-const count = ref(0);
-const latest = ref<string | null>(null);
-const lastSyncedAt = ref<string | null>(null);
-const loadError = ref("");
-const loading = ref(true);
 const mode = computed<Mode>(() => route.query.view === "team" ? "team" : "player");
 const timeFilter = computed(() => readTimeFilter(route.query));
 const filterQuery = computed(() => timeQuery(timeFilter.value));
-const gameLimit = ref(GAME_PAGE_SIZE);
 const syncing = ref(false);
 const syncStatus = ref("");
 const showInvite = ref(false);
@@ -55,19 +47,21 @@ watch(pageTitle, (title) => {
   document.title = title;
 }, { immediate: true });
 
-const players = computed(() =>
-  Array.from(new Set(matches.value.flatMap((match) => [match.home_player, match.away_player])))
-    .filter(Boolean)
-    .sort((a, b) => a.localeCompare(b, "zh-CN")),
-);
+const query = computed<Record<string, string>>(() => ({
+  ...filterQuery.value,
+  ...(isMatchup.value
+    ? { view: "matchup", player: firstPlayer.value, opponent: secondPlayer.value }
+    : { view: "league" }),
+}));
+const { data, games, cursor, loading, loadingMore, loadError, pageError, reload, loadMore } = useMatchAnalysis(query);
+const latest = computed(() => data.value?.latest ?? null);
+const lastSyncedAt = computed(() => data.value?.last_synced_at ?? null);
+const players = computed(() => (data.value?.players ?? []).slice().sort((a, b) => a.localeCompare(b, "zh-CN")));
 const matchTimeZone = computed(() => timeFilter.value.kind === "session" ? LEAGUE_TIME_ZONE : undefined);
-const filtered = computed(() => filterByTime(matches.value, timeFilter.value));
-const pairMatches = computed(() =>
-  isMatchup.value ? filterMatchesByPlayers(filtered.value, firstPlayer.value, secondPlayer.value) : [],
-);
+const count = computed(() => data.value?.count ?? 0);
 const pairStats = computed(() => {
-  if (!pairMatches.value.length) return null;
-  const stats = scoreSummary(pairMatches.value, firstPlayer.value);
+  const stats = data.value?.pair_stats;
+  if (!stats) return null;
   const side = (name: string, wins: number, points: number, margin: number | null) => ({
     name,
     wins,
@@ -83,56 +77,28 @@ const pairStats = computed(() => {
     ],
   };
 });
-const combinations = computed(() => teamCombinations(pairMatches.value, firstPlayer.value));
+const combinations = computed(() =>
+  (data.value?.combinations ?? []).slice().sort((a, b) => b.count - a.count ||
+    a.firstTeam.localeCompare(b.firstTeam) || a.secondTeam.localeCompare(b.secondTeam)),
+);
+const sessions = computed(() => data.value?.sessions ?? []);
 const comparisonFilter = computed(() => comparisonTimeFilter(timeFilter.value));
-const comparisonMatches = computed(() => {
-  const allSessions = filterByTime(matches.value, comparisonFilter.value);
-  return isMatchup.value ? filterMatchesByPlayers(allSessions, firstPlayer.value, secondPlayer.value) : allSessions;
-});
 const activeSession = computed(() => timeFilter.value.kind === "session" ? timeFilter.value.session?.key : undefined);
-
 const rows = computed(() =>
-  mode.value === "team"
-    ? computeTeamStandings(filtered.value)
-    : computePlayerStandings(filtered.value),
+  (mode.value === "team" ? data.value?.teams_standings : data.value?.players_standings)?.map(formatStanding) ?? [],
 );
-
-const games = computed(() =>
-  (isMatchup.value ? pairMatches.value : filtered.value)
-    .slice()
-    .sort((a, b) => Date.parse(b.date) - Date.parse(a.date)),
-);
-watch(games, () => { gameLimit.value = GAME_PAGE_SIZE; });
-
 const windowLabel = computed(() => timeFilterLabel(timeFilter.value));
-
-const headline = computed(() => {
-  const dates = matches.value.map((m) => m.date).filter(Boolean);
-  const last = dates.length ? dates[0] : null;
-  return `Valhalla League Basketball  ${formatDate(last)}`;
-});
-
-const meta = computed(() => {
-  const dates = matches.value.map((m) => m.date).filter(Boolean);
-  const first = dates.length ? dates[dates.length - 1] : null;
-  const last = dates.length ? dates[0] : null;
-  return `${count.value} 场已入库  ·  ${formatDate(first)} – ${formatDate(last)}  ·  MySQL`;
-});
+const headline = computed(() => `Valhalla League Basketball  ${formatDate(latest.value)}`);
+const meta = computed(() =>
+  `${data.value?.total ?? 0} 场已入库  ·  ${formatDate(data.value?.earliest)} – ${formatDate(latest.value)}  ·  MySQL`,
+);
 
 const countText = computed(() => {
   if (isMatchup.value) {
-    return hasPair.value ? `${windowLabel.value} · 交手 ${pairMatches.value.length} 场` : windowLabel.value;
+    return hasPair.value ? `${windowLabel.value} · 交手 ${count.value} 场` : windowLabel.value;
   }
-  return `${windowLabel.value} · ${filtered.value.length} 场 · 按${mode.value === "team" ? "球队" : "选手"}统计`;
+  return `${windowLabel.value} · ${count.value} 场 · 按${mode.value === "team" ? "球队" : "选手"}统计`;
 });
-
-async function load() {
-  const data = await fetchMatches();
-  matches.value = data.matches || [];
-  count.value = data.count || 0;
-  latest.value = data.latest || matches.value[0]?.date || null;
-  lastSyncedAt.value = data.last_synced_at ?? null;
-}
 
 function setMode(next: Mode) {
   void router.push({ name: "standings", query: { ...filterQuery.value, view: next === "team" ? "team" : undefined } });
@@ -182,9 +148,7 @@ async function onSync() {
   syncStatus.value = "正在从 drafted.gg 增量同步…";
   try {
     const result = await syncMatches();
-    lastSyncedAt.value = result.last_synced_at ?? lastSyncedAt.value;
-    await load();
-    loadError.value = "";
+    await reload();
     const from = result.watermark ? "从 " + formatTime(result.watermark, LEAGUE_TIME_ZONE) + "（北京时间）" : "空库全量";
     syncStatus.value = `${from} · 新增 ${result.inserted} · 已存在跳过 ${result.skipped} · 库内 ${result.total} 场`;
   } catch (err) {
@@ -194,16 +158,6 @@ async function onSync() {
     syncing.value = false;
   }
 }
-
-onMounted(async () => {
-  try {
-    await load();
-  } catch (err) {
-    loadError.value = String(err);
-  } finally {
-    loading.value = false;
-  }
-});
 
 </script>
 
@@ -265,27 +219,28 @@ onMounted(async () => {
       <p v-if="syncStatus" class="meta filter-status" role="status">{{ syncStatus }}</p>
     </TimeFilterPanel>
 
+    <div v-if="isMatchup" class="matchup-controls">
+      <label>
+        选手 A
+        <select class="analysis-input" :value="firstPlayer" @change="setMatchupPlayer('player', $event)">
+          <option value="">选择选手</option>
+          <option v-for="name in players.filter((name) => name !== secondPlayer)" :key="name" :value="name">{{ name }}</option>
+        </select>
+      </label>
+      <label>
+        选手 B
+        <select class="analysis-input" :value="secondPlayer" @change="setMatchupPlayer('opponent', $event)">
+          <option value="">选择选手</option>
+          <option v-for="name in players.filter((name) => name !== firstPlayer)" :key="name" :value="name">{{ name }}</option>
+        </select>
+      </label>
+    </div>
+
     <LoadingRows v-if="loading" />
     <p v-else-if="loadError" class="error">
       无法读取数据库比赛数据。请运行 python3 -m server.app 后刷新。<br />{{ loadError }}
     </p>
     <template v-else>
-      <div v-if="isMatchup" class="matchup-controls">
-        <label>
-          选手 A
-          <select class="analysis-input" :value="firstPlayer" @change="setMatchupPlayer('player', $event)">
-            <option value="">选择选手</option>
-            <option v-for="name in players.filter((name) => name !== secondPlayer)" :key="name" :value="name">{{ name }}</option>
-          </select>
-        </label>
-        <label>
-          选手 B
-          <select class="analysis-input" :value="secondPlayer" @change="setMatchupPlayer('opponent', $event)">
-            <option value="">选择选手</option>
-            <option v-for="name in players.filter((name) => name !== firstPlayer)" :key="name" :value="name">{{ name }}</option>
-          </select>
-        </label>
-      </div>
       <p class="meta selection-summary" role="status">{{ countText }}</p>
 
       <template v-if="isMatchup">
@@ -324,7 +279,7 @@ onMounted(async () => {
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="group in combinations" :key="group.key">
+                  <tr v-for="group in combinations" :key="JSON.stringify([group.firstTeam, group.secondTeam])">
                     <td>{{ group.firstTeam }}</td>
                     <td>{{ group.secondTeam }}</td>
                     <td>{{ group.count }}</td>
@@ -343,8 +298,8 @@ onMounted(async () => {
       <p v-else class="empty">该时间窗口内没有篮球比赛，换一个时间范围或点同步。</p>
 
       <SessionBreakdown
-        v-if="isMatchup ? hasPair && comparisonMatches.length > 0 : timeFilter.kind === 'session'"
-        :matches="comparisonMatches"
+        v-if="isMatchup ? hasPair && sessions.some(({ count }) => count > 0) : timeFilter.kind === 'session'"
+        :sessions="sessions"
         :player="isMatchup ? firstPlayer : undefined"
         :window-label="timeFilterLabel(comparisonFilter)"
         :active-session="activeSession"
@@ -352,10 +307,13 @@ onMounted(async () => {
 
       <section v-if="games.length" class="results">
         <h2>{{ isMatchup ? "交手明细" : "篮球赛果" }}</h2>
-        <GameList :matches="games.slice(0, gameLimit)" :time-zone="matchTimeZone" />
-        <div v-if="games.length > GAME_PAGE_SIZE" class="result-actions">
-          <span class="meta">已显示 {{ Math.min(gameLimit, games.length) }} / {{ games.length }} 场</span>
-          <button v-if="games.length > gameLimit" type="button" class="action" @click="gameLimit += GAME_PAGE_SIZE">查看更多赛果</button>
+        <GameList :matches="games" :time-zone="matchTimeZone" />
+        <div v-if="cursor || games.length < count" class="result-actions">
+          <span class="meta">已显示 {{ games.length }} / {{ count }} 场</span>
+          <button v-if="cursor" type="button" class="action" :disabled="loadingMore" @click="loadMore">
+            {{ loadingMore ? "加载中…" : "查看更多赛果" }}
+          </button>
+          <span v-if="pageError" class="error" role="alert">{{ pageError }}</span>
         </div>
       </section>
     </template>

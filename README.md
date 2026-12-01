@@ -152,6 +152,8 @@ MCP 入口：`POST /mcp`（Streamable HTTP）。Grok 聊天走 `POST /api/chat`�
 | GET | `/api/auth/me` | 当前登录用户 |
 | GET | `/api/health` | 探活 |
 | GET | `/api/matches` | 全部已入库比赛 |
+| GET | `/api/analysis` | 积分榜或选手、交手统计，并返回首批 24 场赛果 |
+| GET | `/api/matches/page` | 使用相同筛选参数和上一页的 `next_cursor` 继续查询赛果 |
 | POST | `/api/sync` | 增量同步 drafted.gg |
 | POST | `/api/chat` | Grok 4.6 比赛分析（会调 MCP 工具） |
 | GET/POST | `/mcp` | 比赛数据 MCP 服务 |

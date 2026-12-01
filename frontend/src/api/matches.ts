@@ -1,8 +1,13 @@
 import http from "./http";
-import type { MatchesResponse, SyncResponse } from "../types/match";
+import type { AnalysisResponse, MatchPage, SyncResponse } from "../types/match";
 
-export function fetchMatches() {
-  return http.get<MatchesResponse>("/api/matches").then((res) => res.data);
+export function fetchAnalysis(params: Record<string, string>, signal: AbortSignal) {
+  return http.get<AnalysisResponse>("/api/analysis", { params, signal }).then((res) => res.data);
+}
+
+export function fetchMatchPage(params: Record<string, string>, cursor: string, signal: AbortSignal) {
+  return http.get<MatchPage>("/api/matches/page", { params: { ...params, cursor }, signal })
+    .then((res) => res.data);
 }
 
 export function syncMatches() {
