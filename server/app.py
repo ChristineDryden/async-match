@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlencode
 
-from flask import Flask, abort, jsonify, request, send_from_directory
+import json
+import time
+
+from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from server import auth, db
-from server.chat import run_chat
-from server.config import HOST, PORT
+from server.chat import iter_chat, run_chat
+from server.config import BOOTSTRAP_PASSWORD, BOOTSTRAP_USERNAME, HOST, PORT
 from server.mcp_http import mcp_response
-from server.sync import parse_match_time, scrape_since
+from server.sync import IncompleteSyncError, parse_match_time, scrape_since
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_DIST = ROOT / "frontend" / "dist"
@@ -57,6 +61,25 @@ def api_auth_login():
     return auth.attach_session(response, token)
 
 
+@app.post("/api/auth/users")
+def api_auth_users():
+    denied = auth.require_login()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username") or "").strip()
+    password = str(data.get("password") or "")
+    if not username or not password:
+        return jsonify({"error": "账号和密码都要填"}), 400
+    if len(username) > 64 or len(password) < 6:
+        return jsonify({"error": "账号不超过 64 个字符，密码至少 6 位"}), 400
+    db.init_schema()
+    created = db.insert_user(username, auth.hash_password(password))
+    if not created:
+        return jsonify({"error": "这个账号已经有人用了"}), 409
+    return jsonify({"user": username}), 201
+
+
 @app.post("/api/auth/logout")
 def api_auth_logout():
     auth.drop_session(request.cookies.get("async_match_session"))
@@ -77,7 +100,50 @@ def api_matches():
             "matches": matches,
             "count": len(matches),
             "latest": latest.isoformat().replace("+00:00", "Z") if latest else None,
+            "last_synced_at": db.last_synced_at(),
         }
+    )
+
+
+def _chat_payload():
+    data = request.get_json(silent=True) or {}
+    message = data.get("message")
+    messages = data.get("messages")
+    return (
+        str(message or "") if message else None,
+        messages if isinstance(messages, list) else None,
+    )
+
+
+@app.post("/api/chat/stream")
+def api_chat_stream():
+    denied = auth.require_login()
+    if denied:
+        return denied
+    message, messages = _chat_payload()
+
+    def body():
+        try:
+            events = iter_chat(message=message, messages=messages)
+        except ValueError as exc:
+            events = [{"type": "error", "error": str(exc)}]
+        except RuntimeError as exc:
+            events = [{"type": "error", "error": str(exc)}]
+        except Exception as exc:  # noqa: BLE001
+            events = [{"type": "error", "error": f"Grok 调用失败：{exc}"}]
+        for event in events:
+            yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n".encode()
+            if event.get("type") == "delta":
+                time.sleep(0.045)
+
+    return Response(
+        body(),
+        mimetype="text/event-stream",
+        direct_passthrough=True,
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
@@ -86,14 +152,9 @@ def api_chat():
     denied = auth.require_login()
     if denied:
         return denied
-    data = request.get_json(silent=True) or {}
-    message = data.get("message")
-    messages = data.get("messages")
+    message, messages = _chat_payload()
     try:
-        result = run_chat(
-            message=str(message or "") if message else None,
-            messages=messages if isinstance(messages, list) else None,
-        )
+        result = run_chat(message=message, messages=messages)
         return jsonify(result)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
@@ -117,9 +178,14 @@ def api_sync():
         return denied
     db.init_schema()
     watermark = db.latest_played_at()
-    scraped = scrape_since(watermark, max_pages=80)
+    try:
+        scraped = scrape_since(watermark, max_pages=80)
+    except IncompleteSyncError as exc:
+        return jsonify({"error": str(exc)}), 502
     inserted, skipped = db.insert_matches(scraped, parse_match_time)
     latest = db.latest_played_at()
+    total = db.match_count()
+    db.record_match_sync()
     return jsonify(
         {
             "watermark": watermark.isoformat().replace("+00:00", "Z") if watermark else None,
@@ -127,7 +193,8 @@ def api_sync():
             "inserted": inserted,
             "skipped": skipped,
             "latest": latest.isoformat().replace("+00:00", "Z") if latest else None,
-            "total": db.match_count(),
+            "total": total,
+            "last_synced_at": db.last_synced_at(),
         }
     )
 
@@ -141,7 +208,7 @@ def _login_redirect():
         target = target[:-1]
     dest = "/login"
     if target not in {"", "/", "/login"}:
-        dest = f"/login?redirect={target}"
+        dest = "/login?" + urlencode({"redirect": target})
     return "", 302, {"Location": dest}
 
 
@@ -174,9 +241,19 @@ def spa(path: str):
     return send_from_directory(FRONTEND_DIST, "index.html")
 
 
-def main() -> None:
+def ensure_bootstrap_user() -> None:
     db.init_schema()
+    if db.user_count() > 0:
+        return
+    db.insert_user(BOOTSTRAP_USERNAME, auth.hash_password(BOOTSTRAP_PASSWORD))
+
+
+def main() -> None:
+    ensure_bootstrap_user()
     app.run(host=HOST, port=PORT, debug=False)
+
+
+ensure_bootstrap_user()
 
 
 if __name__ == "__main__":

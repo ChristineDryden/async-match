@@ -12,6 +12,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from scrape_valhalla import BASE, fetch_rsc, is_basketball, parse_page  # noqa: E402
 
 
+class IncompleteSyncError(RuntimeError):
+    pass
+
+
 def parse_match_time(value: str | None) -> datetime | None:
     if not value:
         return None
@@ -77,7 +81,7 @@ def scrape_since(watermark: datetime | None, max_pages: int = 80, log=print) -> 
             empty_streak += 1
             log(f"page {page} fetch error: {exc}")
             if empty_streak >= 3:
-                break
+                raise IncompleteSyncError("赛果来源连续请求失败，请稍后再试。") from exc
             time.sleep(1)
             continue
 
@@ -97,7 +101,7 @@ def scrape_since(watermark: datetime | None, max_pages: int = 80, log=print) -> 
             empty_streak += 1
             log(f"page {page} empty payload, retry streak={empty_streak}")
             if empty_streak >= 4:
-                break
+                raise IncompleteSyncError("赛果来源连续返回空页，请稍后再试。")
             time.sleep(1.5)
             continue
         empty_streak = 0

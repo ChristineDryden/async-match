@@ -17,3 +17,9 @@ export function login(username: string, password: string) {
 export function logout() {
   return http.post("/api/auth/logout").then((res) => res.data);
 }
+
+export function createUser(username: string, password: string) {
+  return http
+    .post<AuthUser>("/api/auth/users", { username, password })
+    .then((res) => res.data);
+}

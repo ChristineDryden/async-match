@@ -45,6 +45,14 @@ export function filterMatchesByHours(
   return filterMatchesByRange(list, cutoff, now);
 }
 
+export function filterMatchesByPlayers(matches: Match[], first: string, second: string): Match[] {
+  if (!first || !second || first === second) return [];
+  return matches.filter(({ home_player, away_player }) =>
+    (home_player === first && away_player === second) ||
+    (home_player === second && away_player === first),
+  );
+}
+
 function recordSide(
   bucket: Record<string, SideStats>,
   name: string,

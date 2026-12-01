@@ -6,6 +6,7 @@ import { markLoggedIn } from "../router";
 
 const route = useRoute();
 const router = useRouter();
+document.title = "登录 · Valhalla League";
 const username = ref("");
 const password = ref("");
 const error = ref("");

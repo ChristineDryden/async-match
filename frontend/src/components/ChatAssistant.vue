@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from "vue";
-import { sendChat } from "../api/chat";
+import { streamChat } from "../api/chat";
 import { formatChatHtml } from "../lib/format";
 
 interface Bubble {
@@ -85,23 +85,32 @@ async function ask(text: string) {
   if (!content || loading.value) return;
   input.value = "";
   messages.value.push({ role: "user", text: content });
+  const draft: Bubble = { role: "assistant", text: "" };
+  messages.value.push(draft);
   loading.value = true;
   await scrollToEnd();
   try {
-    const data = await sendChat(
-      messages.value.map((msg) => ({ role: msg.role, content: msg.text })),
-    );
-    messages.value.push({
-      role: "assistant",
-      text: data.reply,
-      tools: data.tools_used,
+    const history = messages.value
+      .filter((msg) => msg !== draft && msg.text.trim())
+      .map((msg) => ({ role: msg.role, content: msg.text }));
+    await streamChat(history, (event) => {
+      if (event.type === "delta" && event.delta) {
+        draft.text += event.delta;
+        void scrollToEnd();
+      } else if (event.type === "tools" && event.tools) {
+        draft.tools = [...(draft.tools || []), ...event.tools];
+      } else if (event.type === "done") {
+        if (event.reply) draft.text = event.reply;
+        if (event.tools_used?.length) draft.tools = event.tools_used;
+      } else if (event.type === "error") {
+        draft.error = true;
+        draft.text = event.error || "回答中断";
+      }
     });
+    if (!draft.text) draft.text = "没有生成回答。";
   } catch (err) {
-    messages.value.push({
-      role: "assistant",
-      text: err instanceof Error ? err.message : String(err),
-      error: true,
-    });
+    draft.error = true;
+    draft.text = err instanceof Error ? err.message : String(err);
   } finally {
     loading.value = false;
     await scrollToEnd();
@@ -204,7 +213,7 @@ function onKeydown(event: KeyboardEvent) {
           </div>
         </div>
 
-        <div v-if="loading" class="mc-bubble assistant">
+        <div v-if="loading && !messages.at(-1)?.text" class="mc-bubble assistant">
           <span class="mc-avatar bot" aria-hidden="true">
             <svg viewBox="0 0 32 32" width="14" height="14">
               <rect x="7" y="9" width="18" height="14" fill="none" stroke="currentColor" stroke-width="2" />
@@ -275,6 +284,7 @@ function onKeydown(event: KeyboardEvent) {
   flex-direction: column;
   background: var(--panel);
   border: 1px solid var(--line);
+  border-radius: 12px;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
 }
 
@@ -286,9 +296,10 @@ function onKeydown(event: KeyboardEvent) {
   appearance: none;
   width: 56px;
   height: 56px;
-  border: 1px solid var(--red);
-  background: var(--red);
-  color: #fff;
+  border: 1px solid var(--green);
+  background: var(--green);
+  color: var(--green-ink);
+  border-radius: 50%;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -311,7 +322,7 @@ function onKeydown(event: KeyboardEvent) {
   flex: none;
   padding: 12px 14px;
   border-bottom: 1px solid var(--line);
-  background: linear-gradient(180deg, #1a1a1d 0%, var(--cell) 100%);
+  background: var(--raised);
 }
 
 .mc-head-id {
@@ -333,7 +344,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 .mc-title {
-  font-family: "Barlow Condensed", sans-serif;
+  font-weight: 600;
   font-size: 18px;
   font-weight: 800;
   line-height: 1.1;
@@ -344,8 +355,9 @@ function onKeydown(event: KeyboardEvent) {
   border: 1px solid var(--line);
   background: transparent;
   color: var(--muted);
-  height: 28px;
-  min-width: 28px;
+  height: 36px;
+  min-width: 36px;
+  border-radius: var(--radius);
   padding: 0 10px;
   cursor: pointer;
   font-size: 12px;
@@ -353,7 +365,7 @@ function onKeydown(event: KeyboardEvent) {
 
 .mc-icon-btn:hover {
   color: var(--text);
-  border-color: var(--red);
+  border-color: var(--green);
 }
 
 .mc-avatar {
@@ -362,14 +374,14 @@ function onKeydown(event: KeyboardEvent) {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: "Barlow Condensed", sans-serif;
+  font-weight: 600;
   font-size: 13px;
   font-weight: 700;
 }
 
 .mc-avatar.bot {
-  background: var(--red);
-  color: #fff;
+  background: var(--green);
+  color: var(--green-ink);
 }
 
 .mc-avatar.user {
@@ -405,13 +417,13 @@ function onKeydown(event: KeyboardEvent) {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--red);
+  background: var(--green);
   color: #fff;
 }
 
 .mc-welcome-title {
   margin: 0 0 6px;
-  font-family: "Barlow Condensed", sans-serif;
+  font-weight: 600;
   font-size: 22px;
   font-weight: 800;
 }
@@ -446,11 +458,11 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 .mc-prompt:hover {
-  border-color: var(--red);
+  border-color: var(--green);
 }
 
 .mc-prompt-label {
-  font-family: "Barlow Condensed", sans-serif;
+  font-weight: 600;
   font-size: 16px;
   font-weight: 700;
 }
@@ -517,9 +529,9 @@ function onKeydown(event: KeyboardEvent) {
 
 .mc-bubble.user .mc-content {
   display: inline-block;
-  background: var(--red);
-  border-color: var(--red);
-  color: #fff;
+  background: var(--raised);
+  border-color: var(--line);
+  color: var(--text);
   text-align: left;
 }
 
@@ -591,7 +603,7 @@ function onKeydown(event: KeyboardEvent) {
   color: var(--text);
   border: 0;
   padding: 4px 2px 8px;
-  font-family: "IBM Plex Sans", sans-serif;
+
   font-size: 13px;
   line-height: 1.5;
   box-sizing: border-box;
@@ -616,12 +628,13 @@ function onKeydown(event: KeyboardEvent) {
 .mc-send {
   appearance: none;
   border: 0;
-  background: var(--red);
-  color: #fff;
-  height: 28px;
+  background: var(--green);
+  color: var(--green-ink);
+  height: 36px;
+  border-radius: var(--radius);
   padding: 0 12px;
   cursor: pointer;
-  font-family: "Barlow Condensed", sans-serif;
+  font-weight: 600;
   font-weight: 700;
   letter-spacing: 0.04em;
 }
@@ -632,6 +645,6 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 .mc-sender:focus-within {
-  border-color: var(--red);
+  border-color: var(--green);
 }
 </style>

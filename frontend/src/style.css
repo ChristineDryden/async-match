@@ -1,13 +1,18 @@
 :root {
-  --bg: #0b0b0c;
-  --panel: #111113;
-  --cell: #161618;
-  --red: #d31c1c;
-  --line: #2a2a2e;
-  --text: #f3f3f4;
-  --muted: #8a8a90;
-  --win: #3dd68c;
-  --loss: #ff5c5c;
+  --bg: #0f212e;
+  --panel: #1a2c38;
+  --cell: #0f212e;
+  --raised: #213743;
+  --accent: #1475e1;
+  --green: #00e701;
+  --green-ink: #07140a;
+  --line: #2f4553;
+  --text: #ffffff;
+  --muted: #b1bad3;
+  --win: #00e701;
+  --loss: #ed4163;
+  --accent: var(--accent);
+  --radius: 8px;
 }
 
 * {
@@ -21,11 +26,13 @@ body,
   min-height: 100%;
   background: var(--bg);
   color: var(--text);
-  font-family: "IBM Plex Sans", sans-serif;
+  font-family: "Proxima Nova", "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
 }
 
 body {
-  padding: 28px 20px 64px;
+  padding: 20px 16px 72px;
 }
 
 a {
@@ -55,18 +62,16 @@ a {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--red);
-  font-family: "Barlow Condensed", sans-serif;
-  font-weight: 800;
+  color: var(--text);
+  font-weight: 700;
   font-size: 18px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .kicker-title .dot {
-  width: 10px;
-  height: 10px;
-  background: var(--red);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--green);
   flex: none;
 }
 
@@ -99,6 +104,40 @@ a {
   color: var(--text);
 }
 
+.invite {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.invite label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.invite input {
+  height: 44px;
+  border-radius: var(--radius);
+  width: 180px;
+  border: 1px solid var(--line);
+  background: var(--cell);
+  color: var(--text);
+  padding: 0 10px;
+  font: inherit;
+}
+
+.invite input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .toolbar {
   display: flex;
   align-items: center;
@@ -117,8 +156,10 @@ a {
 
 .tabs {
   display: flex;
-  background: var(--cell);
-  border: 1px solid var(--line);
+  gap: 4px;
+  background: var(--panel);
+  border-radius: var(--radius);
+  padding: 4px;
 }
 
 .tabs button {
@@ -126,17 +167,16 @@ a {
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-family: "Barlow Condensed", sans-serif;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-weight: 600;
   font-size: 14px;
-  padding: 8px 16px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius);
   cursor: pointer;
 }
 
 .tabs button.active {
-  background: var(--red);
+  background: var(--raised);
   color: #fff;
 }
 
@@ -145,8 +185,7 @@ a {
   margin-left: 6px;
   padding: 0 5px;
   border: 1px solid currentColor;
-  font-family: "IBM Plex Sans", sans-serif;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0;
   opacity: 0.75;
@@ -188,14 +227,14 @@ a {
   color: var(--text);
   border: 1px solid var(--line);
   cursor: pointer;
-  font-family: "IBM Plex Sans", sans-serif;
-  font-size: 13px;
+  font-size: 14px;
+  border-radius: var(--radius);
   text-align: left;
 }
 
 .dp-trigger.open,
 .dp-trigger:hover {
-  border-color: var(--red);
+  border-color: var(--accent);
 }
 
 .dp-placeholder {
@@ -214,7 +253,8 @@ a {
   z-index: 40;
   display: grid;
   grid-template-columns: 252px 92px;
-  background: #1a1a1d;
+  background: var(--panel);
+  border-radius: var(--radius);
   border: 1px solid var(--line);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
 }
@@ -287,13 +327,13 @@ a {
 }
 
 .dp-day.today {
-  color: var(--red);
+  color: var(--accent);
   font-weight: 600;
 }
 
 .dp-day.selected,
 .dp-day.selected.today {
-  background: var(--red);
+  background: var(--accent);
   color: #fff;
 }
 
@@ -331,7 +371,7 @@ a {
 }
 
 .dp-time-item.selected {
-  background: var(--red);
+  background: var(--accent);
   color: #fff;
 }
 
@@ -349,15 +389,17 @@ a {
   appearance: none;
   border: 0;
   background: transparent;
-  color: var(--red);
+  color: var(--accent);
   cursor: pointer;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .dp-ok {
-  background: var(--red);
-  color: #fff;
-  padding: 4px 12px;
+  background: var(--green);
+  color: var(--green-ink);
+  padding: 6px 14px;
+  border-radius: var(--radius);
+  font-weight: 700;
 }
 
 .action {
@@ -367,17 +409,16 @@ a {
   color: var(--text);
   height: 36px;
   padding: 0 14px;
-  font-family: "Barlow Condensed", sans-serif;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 14px;
+  border-radius: var(--radius);
   cursor: pointer;
 }
 
 .action.primary {
-  background: var(--red);
-  border-color: var(--red);
-  color: #fff;
+  background: var(--green);
+  border-color: var(--green);
+  color: var(--green-ink);
 }
 
 .action:disabled {
@@ -387,59 +428,65 @@ a {
 
 .board {
   width: 100%;
-  border-collapse: separate;
-  border-spacing: 6px 6px;
+  border-collapse: collapse;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.board th,
+.board td {
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  padding: 0 12px;
+  height: 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.board th:last-child,
+.board td:last-child {
+  border-right: 0;
+}
+
+.board tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .board th {
+  background: #152833;
   color: var(--muted);
   font-size: 12px;
-  font-weight: 500;
-  text-align: center;
-  padding: 0 6px 4px;
+  font-weight: 600;
 }
 
 .board th.team-h,
-.board th.name-h {
+.board th.name-h,
+.board td.team,
+.board td.name {
   text-align: left;
-  padding-left: 8px;
 }
 
-.board td {
-  padding: 0;
+.board tbody tr:nth-child(even) td {
+  background: rgba(255, 255, 255, 0.025);
 }
 
-.rank,
-.stat,
-.team,
-.name {
-  height: 44px;
-  background: var(--cell);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-variant-numeric: tabular-nums;
+.board tbody tr:hover td {
+  background: var(--raised);
 }
 
 .rank {
-  width: 52px;
-  font-family: "Barlow Condensed", sans-serif;
+  width: 48px;
+  color: var(--muted);
   font-weight: 700;
-  font-size: 22px;
 }
 
 .team,
 .name {
-  justify-content: flex-start;
-  padding: 0 16px;
-  background: var(--red);
-  font-family: "Barlow Condensed", sans-serif;
-  font-weight: 700;
-  font-size: 18px;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-weight: 600;
+  font-size: 14px;
 }
 
 .name a,
@@ -463,8 +510,8 @@ a {
 }
 
 .stat {
-  min-width: 72px;
-  font-size: 15px;
+  min-width: 64px;
+  font-size: 14px;
   font-weight: 500;
 }
 
@@ -490,25 +537,22 @@ a {
   width: min(420px, 100%);
   background: var(--panel);
   border: 1px solid var(--line);
+  border-radius: 12px;
   padding: 28px 28px 24px;
 }
 
 .scoreboard .league {
   margin: 0 0 18px;
-  color: var(--red);
-  font-family: "Barlow Condensed", sans-serif;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  color: var(--green);
+  font-weight: 700;
+  font-size: 13px;
 }
 
 .scoreboard h1 {
   margin: 0;
-  font-family: "Barlow Condensed", sans-serif;
-  font-size: 52px;
-  line-height: 0.9;
-  font-weight: 800;
-  letter-spacing: -0.02em;
+  font-size: 28px;
+  line-height: 1.15;
+  font-weight: 700;
 }
 
 .scoreboard .lead {
@@ -530,8 +574,9 @@ a {
 }
 
 .scoreboard input {
-  height: 42px;
+  height: 44px;
   border: 1px solid var(--line);
+  border-radius: var(--radius);
   background: var(--cell);
   color: var(--text);
   padding: 0 12px;
@@ -539,7 +584,7 @@ a {
 }
 
 .scoreboard input:focus {
-  outline: 2px solid var(--red);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
@@ -556,11 +601,8 @@ a {
 
 .results h2,
 .section h2 {
-  font-family: "Barlow Condensed", sans-serif;
   font-size: 16px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--muted);
+  color: var(--text);
   font-weight: 700;
   margin: 0 0 12px;
 }
@@ -581,10 +623,8 @@ a {
 
 h1 {
   margin: 0;
-  font-family: "Barlow Condensed", sans-serif;
-  font-size: 42px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
+  font-size: 28px;
+  font-weight: 700;
 }
 
 .sub {
@@ -599,8 +639,9 @@ h1 {
   align-items: center;
   background: var(--panel);
   border: 1px solid var(--line);
-  padding: 10px 14px;
-  margin-bottom: 6px;
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  border-radius: var(--radius);
 }
 
 .game.player-game {
@@ -620,9 +661,8 @@ h1 {
 }
 
 .pname {
-  font-family: "Barlow Condensed", sans-serif;
-  font-weight: 700;
-  font-size: 16px;
+  font-weight: 600;
+  font-size: 14px;
 }
 
 .player-game .pname {
@@ -647,10 +687,8 @@ h1 {
 }
 
 .score {
-  font-family: "Barlow Condensed", sans-serif;
-  font-weight: 800;
-  font-size: 22px;
-  letter-spacing: 0.04em;
+  font-weight: 700;
+  font-size: 18px;
 }
 
 .mid {
@@ -674,18 +712,18 @@ h1 {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: "Barlow Condensed", sans-serif;
-  font-weight: 800;
-  font-size: 16px;
+  font-weight: 700;
+  font-size: 13px;
+  border-radius: 4px;
 }
 
 .badge.W {
-  background: #143322;
+  background: #0b3a1d;
   color: var(--win);
 }
 
 .badge.L {
-  background: #3a1414;
+  background: #4a1c2a;
   color: var(--loss);
 }
 
@@ -693,6 +731,36 @@ h1 {
 .error {
   color: var(--muted);
   padding: 24px 0;
+}
+
+.skeleton {
+  display: grid;
+  gap: 8px;
+}
+
+.skeleton-row {
+  height: 44px;
+  border-radius: var(--radius);
+  background: linear-gradient(90deg, var(--panel) 0%, var(--raised) 50%, var(--panel) 100%);
+  background-size: 200% 100%;
+  animation: sheen 1.2s ease-in-out infinite;
+}
+
+.route-error {
+  min-height: 50vh;
+  display: grid;
+  align-content: center;
+  gap: 12px;
+  max-width: 36ch;
+}
+
+.route-error h1 {
+  font-size: 22px;
+}
+
+.board-scroll {
+  overflow-x: auto;
+  max-width: 100%;
 }
 
 @media (max-width: 800px) {
@@ -707,9 +775,51 @@ h1 {
   .stat,
   .rank {
     min-width: 48px;
+  }
+  .board th,
+  .board td {
     height: 40px;
+    padding: 0 8px;
   }
   .stat {
     font-size: 13px;
   }
+
+  .game,
+  .game.player-game {
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+  }
+
+  .game .side.away,
+  .game.player-game .side.away {
+    grid-column: 1;
+    text-align: left;
+    align-items: flex-start;
+  }
+
+  .scorebox,
+  .game.player-game .scorebox,
+  .player-game .badge {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+
+  .tabs button,
+  .action,
+  .text-btn,
+  .dp-trigger {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-row {
+    animation: none;
+  }
+}
+
+@keyframes sheen {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
 }

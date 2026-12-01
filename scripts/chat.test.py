@@ -58,6 +58,47 @@ def test_tool_loop_does_not_use_previous_response_id(monkeypatch=None):
     assert fake.responses.calls[1].get("store") is False
 
 
+class FakeStream:
+    def __init__(self, events):
+        self.events = events
+
+    def __iter__(self):
+        return iter(self.events)
+
+
+def test_stream_yields_text_deltas_after_tools(monkeypatch=None):
+    events = [
+        SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="Melo"))]),
+        SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=" 领先"))]),
+        SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=None))]),
+    ]
+
+    class StreamResponses(FakeResponses):
+        pass
+
+    class StreamCompletions:
+        def create(self, **kwargs):
+            assert kwargs.get("stream") is True
+            return FakeStream(events)
+
+    fake = FakeClient()
+    fake.responses = StreamResponses()
+    fake.chat = SimpleNamespace(completions=StreamCompletions())
+    original_client = chat._client
+    original_call = chat.call_tool
+    chat._client = lambda: fake
+    chat.call_tool = lambda name, args: "{}"
+    try:
+        chunks = list(chat.iter_chat("现在谁领先？"))
+    finally:
+        chat._client = original_client
+        chat.call_tool = original_call
+    assert "".join(item["delta"] for item in chunks if item["type"] == "delta") == "Melo 领先"
+    done = chunks[-1]
+    assert done["type"] == "done"
+    assert done["reply"] == "Melo 领先"
+
+
 def test_history_is_sent_instead_of_response_id():
     fake = FakeClient()
     original_client = chat._client
@@ -84,5 +125,7 @@ def test_history_is_sent_instead_of_response_id():
 if __name__ == "__main__":
     test_tool_loop_does_not_use_previous_response_id()
     print("ok test_tool_loop_does_not_use_previous_response_id")
+    test_stream_yields_text_deltas_after_tools()
+    print("ok test_stream_yields_text_deltas_after_tools")
     test_history_is_sent_instead_of_response_id()
     print("ok test_history_is_sent_instead_of_response_id")

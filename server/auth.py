@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import hmac
 import os
 import secrets
@@ -7,23 +8,42 @@ from datetime import datetime, timedelta, timezone
 
 from flask import jsonify, request
 
-from server.config import AUTH_PASSWORD, AUTH_USERNAME, SESSION_HOURS
+from server import db
+from server.config import SESSION_HOURS
 
 _COOKIE = "async_match_session"
-_sessions: dict[str, datetime] = {}
+_sessions: dict[str, tuple[str, datetime]] = {}
 
 
 def _purge() -> None:
     now = datetime.now(timezone.utc)
-    expired = [token for token, until in _sessions.items() if until <= now]
+    expired = [token for token, (_user, until) in _sessions.items() if until <= now]
     for token in expired:
         _sessions.pop(token, None)
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 120_000).hex()
+    return f"pbkdf2_sha256${salt}${digest}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        scheme, salt, digest = stored.split("$", 2)
+    except ValueError:
+        return False
+    if scheme != "pbkdf2_sha256":
+        return False
+    check = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 120_000).hex()
+    return hmac.compare_digest(check, digest)
 
 
 def issue_session(username: str) -> str:
     _purge()
     token = secrets.token_urlsafe(32)
-    _sessions[token] = datetime.now(timezone.utc) + timedelta(hours=SESSION_HOURS)
+    until = datetime.now(timezone.utc) + timedelta(hours=SESSION_HOURS)
+    _sessions[token] = (username, until)
     return token
 
 
@@ -36,17 +56,21 @@ def session_user(token: str | None) -> str | None:
     if not token:
         return None
     _purge()
-    until = _sessions.get(token)
-    if until is None or until <= datetime.now(timezone.utc):
+    record = _sessions.get(token)
+    if record is None:
+        return None
+    username, until = record
+    if until <= datetime.now(timezone.utc):
         _sessions.pop(token, None)
         return None
-    return AUTH_USERNAME
+    return username
 
 
 def credentials_match(username: str, password: str) -> bool:
-    user_ok = hmac.compare_digest(username, AUTH_USERNAME)
-    pass_ok = hmac.compare_digest(password, AUTH_PASSWORD)
-    return user_ok and pass_ok
+    row = db.find_user(username)
+    if not row:
+        return False
+    return verify_password(password, row["password_hash"])
 
 
 def current_user() -> str | None:

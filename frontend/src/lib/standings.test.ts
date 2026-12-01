@@ -3,6 +3,7 @@ import {
   computePlayerStandings,
   computeTeamStandings,
   filterMatchesByHours,
+  filterMatchesByPlayers,
   filterMatchesByRange,
   opponentRecords,
   playerMatchLog,
@@ -142,6 +143,20 @@ describe("filterMatchesByRange", () => {
 });
 
 describe("player records", () => {
+  it("keeps only the chosen pair in either home or away order", () => {
+    const rematch = {
+      ...matches[0],
+      id: "4",
+      home_player: "Ray",
+      away_player: "Melo",
+    };
+    const games = [...matches, rematch];
+    expect(filterMatchesByPlayers(games, "Melo", "Ray").map(({ id }) => id)).toEqual(["1", "4"]);
+    expect(filterMatchesByPlayers(games, "Ray", "Melo").map(({ id }) => id)).toEqual(["1", "4"]);
+    expect(filterMatchesByPlayers(games, "Melo", "Melo")).toEqual([]);
+    expect(filterMatchesByPlayers(games, "Melo", "")).toEqual([]);
+  });
+
   it("builds Melo match log newest first", () => {
     const log = playerMatchLog(matches, "Melo");
     expect(log).toHaveLength(2);

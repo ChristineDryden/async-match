@@ -24,6 +24,25 @@ CREATE TABLE IF NOT EXISTS basketball_matches (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 """
 
+USERS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+  id INT NOT NULL AUTO_INCREMENT,
+  username VARCHAR(64) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_username (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+"""
+
+SYNC_SCHEMA = """
+CREATE TABLE IF NOT EXISTS match_sync_state (
+  id TINYINT NOT NULL,
+  synced_at DATETIME(3) NOT NULL,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB
+"""
+
 
 def connect(with_db: bool = True):
     kwargs = {
@@ -51,6 +70,47 @@ def init_schema() -> None:
             )
             cur.execute(f"USE `{DB['database']}`")
             cur.execute(SCHEMA)
+            cur.execute(USERS_SCHEMA)
+            cur.execute(SYNC_SCHEMA)
+    finally:
+        conn.close()
+
+
+def find_user(username: str) -> dict | None:
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, username, password_hash FROM users WHERE username = %s",
+                (username,),
+            )
+            return cur.fetchone()
+    finally:
+        conn.close()
+
+
+def insert_user(username: str, password_hash: str) -> bool:
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO users (username, password_hash) VALUES (%s, %s)",
+                (username, password_hash),
+            )
+            return True
+    except pymysql.err.IntegrityError:
+        return False
+    finally:
+        conn.close()
+
+
+def user_count() -> int:
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS n FROM users")
+            row = cur.fetchone()
+            return int(row["n"]) if row else 0
     finally:
         conn.close()
 
@@ -81,6 +141,31 @@ def latest_played_at() -> datetime | None:
             if latest.tzinfo is None:
                 latest = latest.replace(tzinfo=timezone.utc)
             return latest.astimezone(timezone.utc)
+    finally:
+        conn.close()
+
+
+def last_synced_at() -> str | None:
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT synced_at FROM match_sync_state WHERE id = 1")
+            row = cur.fetchone()
+            return _iso(row["synced_at"]) if row else None
+    finally:
+        conn.close()
+
+
+def record_match_sync() -> None:
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO match_sync_state (id, synced_at) VALUES (1, UTC_TIMESTAMP(3))
+                ON DUPLICATE KEY UPDATE synced_at = GREATEST(synced_at, UTC_TIMESTAMP(3))
+                """
+            )
     finally:
         conn.close()
 

@@ -1,15 +1,12 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { fetchMe } from "../api/auth";
-import StandingsView from "../views/StandingsView.vue";
-import PlayerView from "../views/PlayerView.vue";
-import LoginView from "../views/LoginView.vue";
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: "/login", name: "login", component: LoginView, meta: { public: true } },
-    { path: "/", name: "standings", component: StandingsView },
-    { path: "/player", name: "player", component: PlayerView },
+    { path: "/login", name: "login", component: () => import("../views/LoginView.vue"), meta: { public: true } },
+    { path: "/", name: "standings", component: () => import("../views/StandingsView.vue") },
+    { path: "/player", name: "player", component: () => import("../views/PlayerView.vue") },
     {
       path: "/player.html",
       redirect: (to) => ({ path: "/player", query: to.query }),

@@ -13,6 +13,56 @@ export interface ChatTurn {
   content: string;
 }
 
+export interface ChatStreamEvent {
+  type: "delta" | "tools" | "done" | "error";
+  delta?: string;
+  tools?: string[];
+  reply?: string;
+  tools_used?: string[];
+  error?: string;
+}
+
+export async function streamChat(
+  messages: ChatTurn[],
+  onEvent: (event: ChatStreamEvent) => void,
+) {
+  const res = await fetch("/api/chat/stream", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages }),
+  });
+  if (!res.ok || !res.body) {
+    let message = `请求失败（${res.status}）`;
+    try {
+      const data = (await res.json()) as { error?: string };
+      if (data.error) message = data.error;
+    } catch {
+      /* keep status message */
+    }
+    throw new Error(message);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const frames = buffer.split("\n\n");
+    buffer = frames.pop() || "";
+    for (const frame of frames) {
+      const line = frame
+        .split("\n")
+        .filter((item) => item.startsWith("data:"))
+        .map((item) => item.slice(5).trim())
+        .join("");
+      if (!line) continue;
+      onEvent(JSON.parse(line.trim()) as ChatStreamEvent);
+    }
+  }
+}
+
 export async function sendChat(messages: ChatTurn[]) {
   try {
     const res = await http.post<ChatReply>(

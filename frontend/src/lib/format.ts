@@ -7,12 +7,14 @@ export function formatDate(iso: string | null | undefined): string {
   return `${dd}.${mm}.${yyyy}`;
 }
 
-export function formatTime(iso: string): string {
+export function formatTime(iso: string, timeZone?: string, includeYear = false): string {
   return new Date(iso).toLocaleString("zh-CN", {
+    year: includeYear ? "numeric" : undefined,
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+    timeZone,
   });
 }
 

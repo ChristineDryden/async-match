@@ -14,6 +14,7 @@ export interface MatchesResponse {
   matches: Match[];
   count: number;
   latest: string | null;
+  last_synced_at?: string | null;
 }
 
 export interface SyncResponse {
@@ -22,6 +23,7 @@ export interface SyncResponse {
   inserted: number;
   skipped: number;
   latest: string | null;
+  last_synced_at?: string | null;
   total: number;
 }
 

@@ -3,8 +3,8 @@ import os
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8765"))
 
-AUTH_USERNAME = os.environ.get("AUTH_USERNAME", "admin")
-AUTH_PASSWORD = os.environ.get("AUTH_PASSWORD", "admin123")
+BOOTSTRAP_USERNAME = os.environ.get("BOOTSTRAP_USERNAME", "admin")
+BOOTSTRAP_PASSWORD = os.environ.get("BOOTSTRAP_PASSWORD", "admin123")
 SESSION_HOURS = int(os.environ.get("SESSION_HOURS", "168"))
 
 XAI_API_KEY = os.environ.get("XAI_API_KEY", "sk-f4efa7125675d7e6dc7f1bf069f0d22dac6a8a01590e136295d8762f436b1c7b")
