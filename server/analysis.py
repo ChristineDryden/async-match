@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
-from itertools import groupby
+from itertools import groupby, islice
+from operator import attrgetter
 from threading import Lock
 from time import monotonic
 
-from server import db, standings
+from server import db, standings, upsets
 
 PAGE_SIZE = 24
 SESSION_KEYS = ("4", "5", "6")
@@ -92,7 +94,7 @@ class Scope:
         )
 
     def branches(self) -> list[tuple[str, tuple]]:
-        if self.view == "league":
+        if self.view in ("league", "upsets"):
             return [("1=1", ())]
         # The indexed equality narrows the scan; the binary check preserves exact player names.
         home = "home_player = %s AND CAST(home_player AS BINARY) = CAST(%s AS BINARY)"
@@ -112,11 +114,11 @@ def parse_scope(params) -> Scope:
     view = params.get("view", "league")
     player = params.get("player", "")
     opponent = params.get("opponent", "")
-    if view not in ("league", "player", "matchup") or (view == "player" and not player):
+    if view not in ("league", "player", "matchup", "upsets") or (view == "player" and not player):
         raise ValueError("无效的分析类型或选手")
     if max(len(player), len(opponent)) > 128:
         raise ValueError("选手名称过长")
-    return Scope(view, parse_window(params), player if view != "league" else "",
+    return Scope(view, parse_window(params), player if view in ("player", "matchup") else "",
                  opponent if view == "matchup" else "")
 
 
@@ -133,6 +135,9 @@ def parse_cursor(cursor: str | None) -> tuple[datetime, str] | None:
 
 
 def match_page(conn, scope: Scope, before: tuple[datetime, str] | None = None) -> dict:
+    if scope.view == "upsets":
+        _, version = db.read_match_state(conn)
+        return _upset_view(conn, version, scope.window, before, include_summary=False)
     if scope.empty_pair:
         return {"matches": [], "next_cursor": None}
     date_sql, date_args = scope.window.predicates(selected=True)
@@ -202,7 +207,7 @@ def _summarize(conn, scope: Scope) -> dict:
     pair = _new_score()
     sessions = {key: _new_score() for key in SESSION_KEYS}
     count = 0
-    if not scope.empty_pair:
+    if scope.view != "upsets" and not scope.empty_pair:
         dates, date_args = scope.window.predicates(selected=False)
         filters = [(f"({dates}) AND ({where})", date_args + params) for where, params in scope.branches()]
         records = db.stream_matches(conn, filters)
@@ -266,7 +271,11 @@ def _cached(key, build):
                 return result
     result = build()
     with _cache_lock:
-        _cache[key] = (monotonic() + 60, result)
+        now = monotonic()
+        expired = [cached_key for cached_key, (expires, _) in _cache.items() if now >= expires]
+        for cached_key in expired:
+            del _cache[cached_key]
+        _cache[key] = (now + 60, result)
         _cache.move_to_end(key)
         if len(_cache) > 96:
             _cache.popitem(last=False)
@@ -294,12 +303,44 @@ def _players(conn) -> list[str]:
         return [row["player"].decode("utf-8") for row in cursor.fetchall() if row["player"]]
 
 
+def _upset_view(conn, version, window: Window, before=None, *, include_summary: bool = True) -> dict:
+    rounds = _cached((version, "upset_rounds"),
+                     lambda: upsets.build_rounds(db.stream_matches(conn, [("1=1", ())])))
+    timestamp = attrgetter("stamp")
+    start = bisect_left(rounds, window.start, key=timestamp) if window.start is not None else 0
+    end = len(rounds)
+    if window.end is not None:
+        upper_bound = bisect_left if window.league_days else bisect_right
+        end = upper_bound(rounds, window.end, key=timestamp)
+    if before is not None:
+        end = bisect_left(rounds, before[0], hi=end, key=timestamp)
+
+    indices = range(start, end)
+    selected = (rounds[index] for index in (indices if include_summary else reversed(indices))
+                if window.session is None or _session(rounds[index].stamp) == window.session)
+    summary = {}
+    if include_summary:
+        all_selected = list(selected)
+        history_end = bisect_right(rounds, all_selected[-1].stamp, hi=end, key=timestamp) if all_selected else 0
+        summary["upset_summary"] = upsets.summarize(all_selected, islice(rounds, history_end), _session)
+        summary["count"] = len(all_selected)
+        page = all_selected[-(PAGE_SIZE + 1):][::-1]
+    else:
+        page = list(islice(selected, PAGE_SIZE + 1))
+
+    visible = [round.serialize() for round in page[:PAGE_SIZE]]
+    next_cursor = f"{visible[-1]['date']}|round" if len(page) > PAGE_SIZE else None
+    return {"matches": [], "rounds": visible, "next_cursor": next_cursor, **summary}
+
+
 def analysis_view(conn, scope: Scope) -> dict:
     sync_time, version = db.read_match_state(conn)
+    page = (_upset_view(conn, version, scope.window) if scope.view == "upsets"
+            else match_page(conn, scope))
     return {
         **_cached((version, "metadata"), lambda: _metadata(conn)),
         **_cached((version, scope), lambda: _summarize(conn, scope)),
-        **match_page(conn, scope),
+        **page,
         "last_synced_at": sync_time,
         "players": _cached((version, "players"), lambda: _players(conn)) if scope.view == "matchup" else [],
     }

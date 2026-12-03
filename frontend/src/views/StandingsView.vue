@@ -6,6 +6,7 @@ import TimeFilterPanel from "../components/TimeFilterPanel.vue";
 import LoadingRows from "../components/LoadingRows.vue";
 import GameList from "../components/GameList.vue";
 import StandingsTable from "../components/StandingsTable.vue";
+import UpsetBreakdown from "../components/UpsetBreakdown.vue";
 import { useRoute, useRouter } from "vue-router";
 import { createUser, logout } from "../api/auth";
 import { syncMatches } from "../api/matches";
@@ -33,12 +34,14 @@ const inviteStatus = ref("");
 const inviting = ref(false);
 
 const isMatchup = computed(() => route.query.view === "matchup");
+const isUpsets = computed(() => route.query.view === "upsets");
 const firstPlayer = computed(() => typeof route.query.player === "string" ? route.query.player : "");
 const secondPlayer = computed(() => typeof route.query.opponent === "string" ? route.query.opponent : "");
 const hasPair = computed(() =>
   Boolean(firstPlayer.value && secondPlayer.value && firstPlayer.value !== secondPlayer.value),
 );
 const pageTitle = computed(() => {
+  if (isUpsets.value) return "爆冷统计 · Valhalla League";
   if (!isMatchup.value) return "Valhalla League 积分榜";
   if (!hasPair.value) return "选手交手 · Valhalla League";
   return `${firstPlayer.value} vs ${secondPlayer.value} · 选手交手`;
@@ -51,9 +54,9 @@ const query = computed<Record<string, string>>(() => ({
   ...filterQuery.value,
   ...(isMatchup.value
     ? { view: "matchup", player: firstPlayer.value, opponent: secondPlayer.value }
-    : { view: "league" }),
+    : { view: isUpsets.value ? "upsets" : "league" }),
 }));
-const { data, games, cursor, loading, loadingMore, loadError, pageError, reload, loadMore } = useMatchAnalysis(query);
+const { data, games, rounds, cursor, loading, loadingMore, loadError, pageError, reload, loadMore } = useMatchAnalysis(query);
 const latest = computed(() => data.value?.latest ?? null);
 const lastSyncedAt = computed(() => data.value?.last_synced_at ?? null);
 const players = computed(() => (data.value?.players ?? []).slice().sort((a, b) => a.localeCompare(b, "zh-CN")));
@@ -94,20 +97,16 @@ const meta = computed(() =>
 );
 
 const countText = computed(() => {
+  if (isUpsets.value) return `${windowLabel.value} · ${count.value} 个开赛时间`;
   if (isMatchup.value) {
     return hasPair.value ? `${windowLabel.value} · 交手 ${count.value} 场` : windowLabel.value;
   }
   return `${windowLabel.value} · ${count.value} 场 · 按${mode.value === "team" ? "球队" : "选手"}统计`;
 });
 
-function setMode(next: Mode) {
-  void router.push({ name: "standings", query: { ...filterQuery.value, view: next === "team" ? "team" : undefined } });
-}
-
-function openMatchup() {
-  if (!isMatchup.value) {
-    void router.push({ name: "standings", query: { ...filterQuery.value, view: "matchup" } });
-  }
+function setMode(next: Mode | "matchup" | "upsets") {
+  if (next === "matchup" && isMatchup.value) return;
+  void router.push({ name: "standings", query: { ...filterQuery.value, view: next === "player" ? undefined : next } });
 }
 
 function setMatchupPlayer(side: "player" | "opponent", event: Event) {
@@ -152,8 +151,10 @@ async function onSync() {
     const from = result.watermark ? "从 " + formatTime(result.watermark, LEAGUE_TIME_ZONE) + "（北京时间）" : "空库全量";
     syncStatus.value = `${from} · 新增 ${result.inserted} · 已存在跳过 ${result.skipped} · 库内 ${result.total} 场`;
   } catch (err) {
-    const response = (err as { response?: { data?: { error?: string } } }).response;
-    syncStatus.value = "同步失败：" + (response?.data?.error ?? String(err));
+    const response = (err as { response?: { status?: number; data?: { error?: string } } }).response;
+    syncStatus.value = response?.status === 409
+      ? response.data?.error ?? "已有同步正在进行，请稍后查看。"
+      : "同步失败：" + (response?.data?.error ?? String(err));
   } finally {
     syncing.value = false;
   }
@@ -200,14 +201,17 @@ async function onSync() {
     <div class="toolbar">
       <div class="filters">
         <div class="tabs analysis-tabs" role="group" aria-label="分析视图">
-          <button type="button" :class="{ active: !isMatchup && mode === 'team' }" :aria-pressed="!isMatchup && mode === 'team'" @click="setMode('team')">
+          <button type="button" :class="{ active: !isMatchup && !isUpsets && mode === 'team' }" :aria-pressed="!isMatchup && !isUpsets && mode === 'team'" @click="setMode('team')">
             球队积分榜
           </button>
-          <button type="button" :class="{ active: !isMatchup && mode === 'player' }" :aria-pressed="!isMatchup && mode === 'player'" @click="setMode('player')">
+          <button type="button" :class="{ active: !isMatchup && !isUpsets && mode === 'player' }" :aria-pressed="!isMatchup && !isUpsets && mode === 'player'" @click="setMode('player')">
             选手积分榜
           </button>
-          <button type="button" :class="{ active: isMatchup }" :aria-pressed="isMatchup" @click="openMatchup">
+          <button type="button" :class="{ active: isMatchup }" :aria-pressed="isMatchup" @click="setMode('matchup')">
             选手交手
+          </button>
+          <button type="button" :class="{ active: isUpsets }" :aria-pressed="isUpsets" @click="setMode('upsets')">
+            爆冷统计
           </button>
         </div>
       </div>
@@ -243,7 +247,10 @@ async function onSync() {
     <template v-else>
       <p class="meta selection-summary" role="status">{{ countText }}</p>
 
-      <template v-if="isMatchup">
+      <template v-if="isUpsets">
+        <UpsetBreakdown v-if="data?.upset_summary" :summary="data.upset_summary" :rounds="rounds" />
+      </template>
+      <template v-else-if="isMatchup">
         <p v-if="!hasPair" class="empty">选择两位不同的选手查看交手记录。</p>
         <p v-else-if="!pairStats" class="empty">该时间范围内没有交手记录。</p>
         <template v-else>
@@ -298,7 +305,7 @@ async function onSync() {
       <p v-else class="empty">该时间窗口内没有篮球比赛，换一个时间范围或点同步。</p>
 
       <SessionBreakdown
-        v-if="isMatchup ? hasPair && sessions.some(({ count }) => count > 0) : timeFilter.kind === 'session'"
+        v-if="!isUpsets && (isMatchup ? hasPair && sessions.some(({ count }) => count > 0) : timeFilter.kind === 'session')"
         :sessions="sessions"
         :player="isMatchup ? firstPlayer : undefined"
         :window-label="timeFilterLabel(comparisonFilter)"
@@ -308,14 +315,14 @@ async function onSync() {
       <section v-if="games.length" class="results">
         <h2>{{ isMatchup ? "交手明细" : "篮球赛果" }}</h2>
         <GameList :matches="games" :time-zone="matchTimeZone" />
-        <div v-if="cursor || games.length < count" class="result-actions">
-          <span class="meta">已显示 {{ games.length }} / {{ count }} 场</span>
-          <button v-if="cursor" type="button" class="action" :disabled="loadingMore" @click="loadMore">
-            {{ loadingMore ? "加载中…" : "查看更多赛果" }}
-          </button>
-          <span v-if="pageError" class="error" role="alert">{{ pageError }}</span>
-        </div>
       </section>
+      <div v-if="(games.length || rounds.length) && (cursor || (isUpsets ? rounds.length : games.length) < count)" class="result-actions">
+        <span class="meta">已显示 {{ isUpsets ? rounds.length : games.length }} / {{ count }} {{ isUpsets ? "组" : "场" }}</span>
+        <button v-if="cursor" type="button" class="action" :disabled="loadingMore" @click="loadMore">
+          {{ loadingMore ? "加载中…" : isUpsets ? "查看更多分组" : "查看更多赛果" }}
+        </button>
+        <span v-if="pageError" class="error" role="alert">{{ pageError }}</span>
+      </div>
     </template>
   </div>
 </template>

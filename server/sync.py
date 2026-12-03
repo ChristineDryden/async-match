@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import json
 import sys
 import time
 import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
+
+from server import db
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -13,6 +16,10 @@ from scrape_valhalla import BASE, fetch_rsc, is_basketball, parse_page  # noqa: 
 
 
 class IncompleteSyncError(RuntimeError):
+    pass
+
+
+class SyncInProgressError(RuntimeError):
     pass
 
 
@@ -115,3 +122,41 @@ def scrape_since(watermark: datetime | None, max_pages: int = 80, log=print) -> 
         time.sleep(0.2)
 
     return found
+
+
+def run_match_sync() -> dict:
+    # MySQL releases the advisory lock when this dedicated connection closes.
+    with db.connect() as lock_connection:
+        if not db.acquire_match_sync_lock(lock_connection):
+            raise SyncInProgressError("已有同步正在进行，请稍后查看。")
+        watermark = db.read_latest_played_at(lock_connection)
+        scraped = scrape_since(watermark, max_pages=80)
+        inserted, skipped = db.save_match_sync(lock_connection, scraped, parse_match_time)
+        latest = db.read_latest_played_at(lock_connection)
+        return {
+            "watermark": watermark.isoformat().replace("+00:00", "Z") if watermark else None,
+            "scanned": len(scraped),
+            "inserted": inserted,
+            "skipped": skipped,
+            "latest": latest.isoformat().replace("+00:00", "Z") if latest else None,
+            "total": db.match_count(lock_connection),
+            "last_synced_at": db.read_sync_time(lock_connection),
+        }
+
+
+def main() -> int:
+    db.init_schema()
+    try:
+        result = run_match_sync()
+    except SyncInProgressError as exc:
+        print(exc)
+        return 0
+    except IncompleteSyncError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

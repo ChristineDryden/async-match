@@ -12,7 +12,7 @@ from server import analysis, auth, db
 from server.chat import iter_chat, run_chat
 from server.config import BOOTSTRAP_PASSWORD, BOOTSTRAP_USERNAME, HOST, PORT
 from server.mcp_http import mcp_response
-from server.sync import IncompleteSyncError, parse_match_time, scrape_since
+from server.sync import IncompleteSyncError, SyncInProgressError, run_match_sync
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_DIST = ROOT / "frontend" / "dist"
@@ -192,27 +192,15 @@ def api_sync():
     denied = auth.require_login()
     if denied:
         return denied
-    watermark = db.latest_played_at()
     try:
-        scraped = scrape_since(watermark, max_pages=80)
+        result = run_match_sync()
+    except SyncInProgressError as exc:
+        return jsonify({"error": str(exc)}), 409
     except IncompleteSyncError as exc:
         return jsonify({"error": str(exc)}), 502
-    inserted, skipped = db.save_match_sync(scraped, parse_match_time)
-    if inserted:
+    if result["inserted"]:
         analysis.invalidate_cache()
-    latest = db.latest_played_at()
-    total = db.match_count()
-    return jsonify(
-        {
-            "watermark": watermark.isoformat().replace("+00:00", "Z") if watermark else None,
-            "scanned": len(scraped),
-            "inserted": inserted,
-            "skipped": skipped,
-            "latest": latest.isoformat().replace("+00:00", "Z") if latest else None,
-            "total": total,
-            "last_synced_at": db.last_synced_at(),
-        }
-    )
+    return jsonify(result)
 
 
 _PUBLIC_FILES = {"favicon.svg", "icons.svg"}

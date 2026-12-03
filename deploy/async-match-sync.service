@@ -1,0 +1,11 @@
+[Unit]
+Description=Synchronize Valhalla basketball results
+Wants=network-online.target
+After=network-online.target mysql.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/async-match
+EnvironmentFile=/etc/async-match.env
+ExecStart=/opt/async-match/.venv/bin/python -u -m server.sync
+TimeoutStartSec=15min

@@ -1,0 +1,10 @@
+[Unit]
+Description=Synchronize Valhalla basketball results every 30 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00,30:00 UTC
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

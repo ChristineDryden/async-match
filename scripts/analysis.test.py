@@ -5,7 +5,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from server import analysis, db, standings
+from server import analysis, db, standings, upsets
 
 
 class Cursor:
@@ -151,6 +151,99 @@ def test_cache_keeps_a_no_change_sync_and_refreshes_after_an_insert():
     assert changed["count"] == 2
     assert [row["id"] for row in changed["matches"]] == ["new", "first"]
     analysis.invalidate_cache()
+
+
+def test_upset_rounds_use_only_strictly_earlier_head_to_head_results():
+    store = Database()
+    stamp = datetime(2026, 12, 1, 1)
+    store.insert([
+        match("a1", stamp, "Melo", "Ray"),
+        match("b1", stamp, "Ray", "Melo"),
+        match("a2", stamp + timedelta(minutes=30), "Ray", "Melo"),
+        match("b2", stamp + timedelta(minutes=30), "A", "B"),
+        match("a3", stamp + timedelta(hours=1), "Melo", "Ray"),
+        match("b3", stamp + timedelta(hours=1), "A", "B"),
+        match("a4", stamp + timedelta(hours=2), "Melo", "Ray", scores=(85, 85)),
+        match("b4", stamp + timedelta(hours=2), "A", "B"),
+        match("a5", stamp + timedelta(hours=3), "Melo", "Ray", scores=(85, 90)),
+        match("b5", stamp + timedelta(hours=3), "A", "B"),
+        match("single-favorite", stamp + timedelta(hours=4), "A", "B"),
+        match("single-upset", stamp + timedelta(hours=5), "B", "A"),
+    ])
+    analysis.invalidate_cache()
+    try:
+        result = analysis.analysis_view(store, analysis.parse_scope({"view": "upsets"}))
+        ordered = result["rounds"][::-1]
+        assert [group["status"] for group in ordered] == [
+            "unknown", "unknown", "upset", "no_upset", "no_upset", "no_upset", "upset",
+        ]
+        assert len(ordered[-2]["matches"]) == len(ordered[-1]["matches"]) == 1
+        assert result["upset_summary"]["round_counts"] == {"unknown": 2, "upset": 2, "no_upset": 3}
+        assert result["upset_summary"]["forecast"]["baseline"] == {"upsets": 2, "samples": 5}
+        assert [row["prior_games"] for row in ordered[0]["matches"]] == [0, 0]
+        tied_rate = ordered[1]["matches"][0]
+        assert tied_rate["home_rate"] == tied_rate["away_rate"] == 0.5
+        upset = ordered[2]["matches"][0]
+        assert (upset["home_rate"], upset["away_rate"], upset["status"]) == (1 / 3, 2 / 3, "upset")
+        assert ordered[4]["matches"][0]["prior_games"] == 5
+        assert ordered[4]["matches"][0]["home_rate"] == 2 / 5
+        cutoff = int((stamp + timedelta(hours=2) - analysis.EPOCH).total_seconds() * 1000)
+        scope = analysis.parse_scope({"view": "upsets", "from": str(cutoff), "to": str(cutoff)})
+        selected = analysis.analysis_view(store, scope)
+        assert selected["upset_summary"]["round_counts"] == {"no_upset": 1}
+        assert selected["rounds"][0]["matches"][0]["prior_games"] == 4
+        prediction = selected["upset_summary"]["forecast"]
+        assert prediction["baseline"] == {"upsets": 1, "samples": 2}
+        assert prediction["streak"] == 1
+        assert prediction["conditional"] == {"upsets": 0, "samples": 0}
+    finally:
+        analysis.invalidate_cache()
+
+
+def test_upset_page_keeps_pairs_together_and_honors_session_filter():
+    store = Database()
+    start = datetime(2026, 11, 30, 22)
+    store.insert([
+        match(f"{group}-{side}", start + timedelta(minutes=20 * group),
+              "Melo" if side == 0 else "A", "Ray" if side == 0 else "B")
+        for group in range(30) for side in range(2)
+    ])
+    analysis.invalidate_cache()
+    try:
+        scope = analysis.parse_scope({"view": "upsets", "day": "2026-12-01", "session": "all"})
+        result = analysis.analysis_view(store, scope)
+        assert result["count"] == 30
+        assert len(result["rounds"]) == 24
+        next_page = analysis.match_page(store, scope, analysis.parse_cursor(result["next_cursor"]))
+        assert len(next_page["rounds"]) == 6 and next_page["next_cursor"] is None
+        rounds = result["rounds"] + next_page["rounds"]
+        assert len({group["date"] for group in rounds}) == 30
+        assert all(len(group["matches"]) == 2 for group in rounds)
+        by_session = analysis.parse_scope({"view": "upsets", "day": "2026-12-01", "session": "5"})
+        result = analysis.analysis_view(store, by_session)
+        assert result["count"] == 6
+        assert result["rounds"][-1]["matches"][0]["prior_games"] == 24
+    finally:
+        analysis.invalidate_cache()
+
+
+def test_upset_forecast_resets_on_league_day_and_counts_quiet_days():
+    start = datetime(2026, 11, 30, 22)
+    rounds = [
+        upsets.Round(start + timedelta(hours=hour), status, []) for hour, status in (
+            (0, "no_upset"), (8, "no_upset"), (16, "no_upset"),
+            (24, "upset"), (32, "no_upset"), (40, "incomplete"),
+            (48, "unknown"), (56, "no_upset"), (64, "no_upset"),
+            (72, "no_upset"),
+        )
+    ]
+    result = upsets.summarize(rounds[-1:], rounds, analysis._session)["forecast"]
+    assert result["day_counts"] == {"no_upset": 1, "upset": 1, "unknown": 1}
+    assert result["baseline"] == {"upsets": 0, "samples": 5}
+    assert result["conditional"] == {"upsets": 0, "samples": 1}
+    assert result["day_status"] == "no_upset"
+    assert result["streak"] == 1
+    assert result["league_day"] == "2026-12-04"
 
 
 if __name__ == "__main__":

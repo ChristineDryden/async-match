@@ -114,10 +114,13 @@ gunicorn --bind 0.0.0.0:8765 --workers 1 --timeout 180 server.app:app
 cp /opt/async-match/deploy/async-match.env.example /etc/async-match.env
 # 编辑 /etc/async-match.env，填入真实 MYSQL_PASSWORD
 chmod 600 /etc/async-match.env
-cp /opt/async-match/deploy/async-match.service /etc/systemd/system/
+cp /opt/async-match/deploy/async-match.service \
+   /opt/async-match/deploy/async-match-sync.service \
+   /opt/async-match/deploy/async-match-sync.timer /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now async-match
+systemctl enable --now async-match.service async-match-sync.timer
 systemctl status async-match
+systemctl list-timers --all async-match-sync.timer
 ```
 
 常用命令：
@@ -126,9 +129,12 @@ systemctl status async-match
 systemctl restart async-match
 systemctl stop async-match
 journalctl -u async-match -f
+journalctl -u async-match-sync.service -n 50
 ```
 
-同步接口最久大约 3 分钟，gunicorn 超时已设为 180 秒。
+定时器在每小时的 `:00` 和 `:30` 触发同步。服务器停机期间若错过触发，定时器恢复后会补跑一次。已有部署升级时继续使用现有的 `/etc/async-match.env`。安装两个 `async-match-sync` 单元并执行 `systemctl daemon-reload` 后，先重启 `async-match.service` 让手动同步使用数据库锁，再执行 `systemctl enable --now async-match-sync.timer`。
+
+手动同步接口受 Gunicorn 的 180 秒超时限制，定时任务在独立进程运行。两者共用数据库锁，同一时间只运行一次同步。
 
 数据在 MySQL 库 `async_match.basketball_matches`，以比赛 ID 去重。
 
@@ -154,7 +160,7 @@ MCP 入口：`POST /mcp`（Streamable HTTP）。Grok 聊天走 `POST /api/chat`�
 | GET | `/api/matches` | 全部已入库比赛 |
 | GET | `/api/analysis` | 积分榜或选手、交手统计，并返回首批 24 场赛果 |
 | GET | `/api/matches/page` | 使用相同筛选参数和上一页的 `next_cursor` 继续查询赛果 |
-| POST | `/api/sync` | 增量同步 drafted.gg |
+| POST | `/api/sync` | 增量同步 drafted.gg，已有同步时返回 409 |
 | POST | `/api/chat` | Grok 4.6 比赛分析（会调 MCP 工具） |
 | GET/POST | `/mcp` | 比赛数据 MCP 服务 |
 

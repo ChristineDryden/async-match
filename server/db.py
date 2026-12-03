@@ -147,20 +147,21 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
+def read_latest_played_at(conn) -> datetime | None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT MAX(played_at) AS latest FROM basketball_matches")
+        row = cur.fetchone()
+        latest = row["latest"] if row else None
+        if latest is None:
+            return None
+        if latest.tzinfo is None:
+            latest = latest.replace(tzinfo=timezone.utc)
+        return latest.astimezone(timezone.utc)
+
+
 def latest_played_at() -> datetime | None:
-    conn = connect()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT MAX(played_at) AS latest FROM basketball_matches")
-            row = cur.fetchone()
-            latest = row["latest"] if row else None
-            if latest is None:
-                return None
-            if latest.tzinfo is None:
-                latest = latest.replace(tzinfo=timezone.utc)
-            return latest.astimezone(timezone.utc)
-    finally:
-        conn.close()
+    with connect() as conn:
+        return read_latest_played_at(conn)
 
 
 def read_sync_time(conn) -> str | None:
@@ -183,7 +184,16 @@ def read_match_state(conn) -> tuple[str | None, str | None]:
     return times.get(1), times.get(2)
 
 
-def save_match_sync(matches: list[dict], parse_match_time) -> tuple[int, int]:
+def acquire_match_sync_lock(conn) -> bool:
+    with conn.cursor() as cur:
+        cur.execute("SELECT GET_LOCK(CONCAT('async-match:sync:', SHA1(DATABASE())), 0) AS acquired")
+        result = cur.fetchone()["acquired"]
+    if result is None:
+        raise RuntimeError("无法获取比赛同步锁")
+    return result == 1
+
+
+def save_match_sync(conn, matches: list[dict], parse_match_time) -> tuple[int, int]:
     sql = """
         INSERT IGNORE INTO basketball_matches (
           id, played_at, home_player, away_player, home_team, away_team,
@@ -212,19 +222,18 @@ def save_match_sync(matches: list[dict], parse_match_time) -> tuple[int, int]:
                 "period_type": match.get("period_type"),
             }
         )
-    with connect() as conn:
-        conn.begin()
-        with conn.cursor() as cur:
-            inserted = cur.executemany(sql, rows) if rows else 0
-            states = "(1, UTC_TIMESTAMP(3)), (2, UTC_TIMESTAMP(3))" if inserted else "(1, UTC_TIMESTAMP(3))"
-            cur.execute(
-                f"""
-                INSERT INTO match_sync_state (id, synced_at) VALUES {states}
-                ON DUPLICATE KEY UPDATE synced_at =
-                    GREATEST(TIMESTAMPADD(MICROSECOND, IF(id = 2, 1000, 0), synced_at), UTC_TIMESTAMP(3))
-                """
-            )
-        conn.commit()
+    conn.begin()
+    with conn.cursor() as cur:
+        inserted = cur.executemany(sql, rows) if rows else 0
+        states = "(1, UTC_TIMESTAMP(3)), (2, UTC_TIMESTAMP(3))" if inserted else "(1, UTC_TIMESTAMP(3))"
+        cur.execute(
+            f"""
+            INSERT INTO match_sync_state (id, synced_at) VALUES {states}
+            ON DUPLICATE KEY UPDATE synced_at =
+                GREATEST(TIMESTAMPADD(MICROSECOND, IF(id = 2, 1000, 0), synced_at), UTC_TIMESTAMP(3))
+            """
+        )
+    conn.commit()
     return inserted, len(rows) - inserted
 
 
@@ -274,11 +283,7 @@ def stream_matches(conn, filters: list[tuple[str, tuple]]):
         yield from cur
 
 
-def match_count() -> int:
-    conn = connect()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) AS n FROM basketball_matches")
-            return int(cur.fetchone()["n"])
-    finally:
-        conn.close()
+def match_count(conn) -> int:
+    with conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) AS n FROM basketball_matches")
+        return int(cur.fetchone()["n"])

@@ -13,6 +13,40 @@ export interface Match {
 export interface MatchPage {
   matches: Match[];
   next_cursor: string | null;
+  rounds?: UpsetRound[];
+}
+
+export type UpsetStatus = "upset" | "no_upset" | "unknown" | "incomplete";
+
+export interface UpsetMatch extends Pick<Match, "id" | "home_player" | "away_player" | "home_score" | "away_score"> {
+  prior_games: number;
+  home_rate: number | null;
+  away_rate: number | null;
+  status: Exclude<UpsetStatus, "incomplete">;
+}
+
+export interface UpsetRound {
+  date: string;
+  status: UpsetStatus;
+  matches: UpsetMatch[];
+}
+
+export interface UpsetFrequency {
+  upsets: number;
+  samples: number;
+}
+
+export interface UpsetSummary {
+  round_counts: Partial<Record<UpsetStatus, number>>;
+  forecast: {
+    as_of: string;
+    league_day: string;
+    day_status: Exclude<UpsetStatus, "incomplete">;
+    streak: number | null;
+    baseline: UpsetFrequency;
+    conditional: UpsetFrequency | null;
+    day_counts: Partial<Record<UpsetStatus, number>>;
+  } | null;
 }
 
 export interface ScoreSummary {
@@ -49,6 +83,7 @@ export interface AnalysisResponse extends MatchPage {
   pair_stats: ScoreSummary | null;
   combinations: (ScoreSummary & { firstTeam: string; secondTeam: string })[];
   sessions: SessionStats[];
+  upset_summary?: UpsetSummary;
 }
 
 export interface SyncResponse {
