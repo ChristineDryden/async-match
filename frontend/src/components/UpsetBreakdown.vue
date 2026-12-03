@@ -2,16 +2,20 @@
 import { computed } from "vue";
 import { formatTime } from "../lib/format";
 import { LEAGUE_TIME_ZONE } from "../lib/leagueSessions";
-import type { UpsetFrequency, UpsetRound, UpsetStatus, UpsetSummary } from "../types/match";
+import type { UpsetFrequency, UpsetRound, UpsetRoundResult, UpsetSummary } from "../types/match";
 
 const props = defineProps<{ summary: UpsetSummary; rounds: UpsetRound[] }>();
 
-const statusLabels: Record<UpsetStatus, string> = {
-  upset: "有爆冷",
+const resultLabels: Record<UpsetRoundResult, string> = {
+  two_upsets: "两场爆冷",
+  one_upset: "一场爆冷",
   no_upset: "无爆冷",
+  upset_pending: "一场爆冷 · 另一场待判定",
   unknown: "交手样本不足",
   incomplete: "场次异常",
 };
+const mainResults = ["two_upsets", "one_upset", "no_upset"] as const;
+const otherResults = ["upset_pending", "unknown", "incomplete"] as const;
 const dayLabels = {
   upset: "当日已出现爆冷",
   no_upset: "当日已收录的组均无爆冷",
@@ -22,6 +26,7 @@ const forecast = computed(() => props.summary.forecast);
 const conditional = computed(() => forecast.value?.conditional?.samples ? forecast.value.conditional : null);
 const estimate = computed(() => conditional.value ?? forecast.value?.baseline);
 const knownDays = computed(() => (forecast.value?.day_counts.no_upset ?? 0) + (forecast.value?.day_counts.upset ?? 0));
+const additionalResults = computed(() => otherResults.filter((result) => props.summary.round_result_counts[result]));
 
 function percent(value: number | null) {
   return value === null ? "—" : `${(value * 100).toFixed(1)}%`;
@@ -38,11 +43,17 @@ function rate(frequency: UpsetFrequency | undefined) {
     <div class="upset-summary">
       <section class="upset-metric">
         <h2>所选范围</h2>
-        <strong>{{ summary.round_counts.upset ?? 0 }} 组有爆冷</strong>
-        <p class="meta">
-          {{ summary.round_counts.no_upset ?? 0 }} 组无爆冷 · {{ summary.round_counts.unknown ?? 0 }} 组交手样本不足
-          · {{ summary.round_counts.incomplete ?? 0 }} 组场次异常
-        </p>
+        <dl class="upset-totals">
+          <div v-for="result in mainResults" :key="result">
+            <dt><span class="upset-badge" :data-result="result">{{ resultLabels[result] }}</span></dt>
+            <dd>{{ summary.round_result_counts[result] ?? 0 }} 组</dd>
+          </div>
+        </dl>
+        <ul v-if="additionalResults.length" class="meta upset-extra">
+          <li v-for="result in additionalResults" :key="result">
+            {{ summary.round_result_counts[result] }} 组{{ resultLabels[result] }}
+          </li>
+        </ul>
       </section>
       <section class="upset-metric">
         <h2>同一比赛日内下一组爆冷估计</h2>
@@ -80,13 +91,17 @@ function rate(frequency: UpsetFrequency | undefined) {
           <thead>
             <tr>
               <th scope="col">开赛时间（北京时间）</th>
-              <th scope="col">交手赛果 · 赛前胜率</th>
               <th scope="col">分组结果</th>
+              <th scope="col">交手赛果 · 赛前胜率</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="round in rounds" :key="round.date">
               <th scope="row"><time :datetime="round.date">{{ formatTime(round.date, LEAGUE_TIME_ZONE, true) }}</time></th>
+              <td>
+                <span class="upset-badge" :data-result="round.result">{{ resultLabels[round.result] }}</span>
+                <span class="meta upset-match-count">{{ round.matches.length }} 场比赛</span>
+              </td>
               <td>
                 <ul class="upset-matches">
                   <li v-for="match in round.matches" :key="match.id">
@@ -100,9 +115,6 @@ function rate(frequency: UpsetFrequency | undefined) {
                     </span>
                   </li>
                 </ul>
-              </td>
-              <td :class="{ 'upset-mark': round.status === 'upset' }">
-                {{ statusLabels[round.status] }}（{{ round.matches.length }} 场）
               </td>
             </tr>
           </tbody>
@@ -143,6 +155,55 @@ function rate(frequency: UpsetFrequency | undefined) {
   margin-top: 8px;
 }
 
+.upset-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+
+.upset-totals > div {
+  flex: 1 0 max-content;
+}
+
+.upset-totals dd {
+  margin: 4px 0 0;
+  font-weight: 700;
+}
+
+.upset-extra {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.upset-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.upset-badge[data-result="one_upset"],
+.upset-badge[data-result="upset_pending"] {
+  background: #50361f;
+  color: #ffda9b;
+}
+
+.upset-badge[data-result="two_upsets"] {
+  background: #542c3e;
+  color: #ffc0d4;
+}
+
+.upset-match-count {
+  display: block;
+  margin-top: 2px;
+}
+
 .upset-matches {
   display: grid;
   gap: 8px;
@@ -159,7 +220,7 @@ function rate(frequency: UpsetFrequency | undefined) {
 }
 
 .upset-mark {
-  color: var(--green);
+  color: #ffda9b;
   font-weight: 700;
 }
 

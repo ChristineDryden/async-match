@@ -169,17 +169,28 @@ def test_upset_rounds_use_only_strictly_earlier_head_to_head_results():
         match("b5", stamp + timedelta(hours=3), "A", "B"),
         match("single-favorite", stamp + timedelta(hours=4), "A", "B"),
         match("single-upset", stamp + timedelta(hours=5), "B", "A"),
+        match("a7", stamp + timedelta(hours=6), "Melo", "Ray"),
+        match("b7", stamp + timedelta(hours=6), "B", "A"),
+        match("a8", stamp + timedelta(hours=7), "B", "A"),
+        match("b8", stamp + timedelta(hours=7), "C", "D"),
     ])
     analysis.invalidate_cache()
     try:
         result = analysis.analysis_view(store, analysis.parse_scope({"view": "upsets"}))
         ordered = result["rounds"][::-1]
         assert [group["status"] for group in ordered] == [
-            "unknown", "unknown", "upset", "no_upset", "no_upset", "no_upset", "upset",
+            "unknown", "unknown", "upset", "no_upset", "no_upset", "no_upset", "upset", "upset", "upset",
         ]
-        assert len(ordered[-2]["matches"]) == len(ordered[-1]["matches"]) == 1
-        assert result["upset_summary"]["round_counts"] == {"unknown": 2, "upset": 2, "no_upset": 3}
-        assert result["upset_summary"]["forecast"]["baseline"] == {"upsets": 2, "samples": 5}
+        assert [group["result"] for group in ordered] == [
+            "unknown", "unknown", "one_upset", "no_upset", "no_upset", "no_upset", "one_upset",
+            "two_upsets", "upset_pending",
+        ]
+        assert len(ordered[5]["matches"]) == len(ordered[6]["matches"]) == 1
+        assert result["upset_summary"]["round_counts"] == {"unknown": 2, "upset": 4, "no_upset": 3}
+        assert result["upset_summary"]["round_result_counts"] == {
+            "unknown": 2, "one_upset": 2, "no_upset": 3, "two_upsets": 1, "upset_pending": 1,
+        }
+        assert result["upset_summary"]["forecast"]["baseline"] == {"upsets": 4, "samples": 7}
         assert [row["prior_games"] for row in ordered[0]["matches"]] == [0, 0]
         tied_rate = ordered[1]["matches"][0]
         assert tied_rate["home_rate"] == tied_rate["away_rate"] == 0.5

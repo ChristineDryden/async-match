@@ -17,6 +17,7 @@ export interface MatchPage {
 }
 
 export type UpsetStatus = "upset" | "no_upset" | "unknown" | "incomplete";
+export type UpsetRoundResult = Exclude<UpsetStatus, "upset"> | "one_upset" | "two_upsets" | "upset_pending";
 
 export interface UpsetMatch extends Pick<Match, "id" | "home_player" | "away_player" | "home_score" | "away_score"> {
   prior_games: number;
@@ -28,6 +29,7 @@ export interface UpsetMatch extends Pick<Match, "id" | "home_player" | "away_pla
 export interface UpsetRound {
   date: string;
   status: UpsetStatus;
+  result: UpsetRoundResult;
   matches: UpsetMatch[];
 }
 
@@ -38,6 +40,7 @@ export interface UpsetFrequency {
 
 export interface UpsetSummary {
   round_counts: Partial<Record<UpsetStatus, number>>;
+  round_result_counts: Partial<Record<UpsetRoundResult, number>>;
   forecast: {
     as_of: string;
     league_day: string;

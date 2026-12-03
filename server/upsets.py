@@ -21,8 +21,17 @@ class Round:
     status: str
     matches: list[dict]
 
+    @property
+    def result(self) -> str:
+        if self.status != UPSET:
+            return self.status
+        if any(match["status"] == UNKNOWN for match in self.matches):
+            return "upset_pending"
+        count = sum(match["status"] == UPSET for match in self.matches)
+        return "two_upsets" if count == 2 else "one_upset"
+
     def serialize(self) -> dict:
-        return {"date": db._iso(self.stamp), "status": self.status, "matches": self.matches}
+        return {"date": db._iso(self.stamp), "status": self.status, "result": self.result, "matches": self.matches}
 
 
 @dataclass
@@ -96,9 +105,12 @@ def _frequency(counts: Counter) -> dict:
 
 
 def summarize(rounds: list[Round], historical: Iterable[Round], session: Callable[[datetime], str]) -> dict:
-    selected = Counter(round.status for round in rounds)
+    summary = {
+        "round_counts": dict(Counter(round.status for round in rounds)),
+        "round_result_counts": dict(Counter(round.result for round in rounds)),
+    }
     if not rounds:
-        return {"round_counts": dict(selected), "forecast": None}
+        return {**summary, "forecast": None}
 
     baseline = Counter()
     by_context = defaultdict(Counter)
@@ -132,7 +144,7 @@ def summarize(rounds: list[Round], historical: Iterable[Round], session: Callabl
             days[day_status] += 1
 
     return {
-        "round_counts": dict(selected),
+        **summary,
         "forecast": {
             "as_of": db._iso(anchor.stamp),
             "league_day": anchor_day.isoformat(),
